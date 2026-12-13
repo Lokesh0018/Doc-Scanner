@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only these folders can ever be shared, and only per-intent with a read-only grant. -->
+<paths>
+    <files-path name="library" path="folio/library/" />
+    <cache-path name="staged" path="folio/pdf/" />
+    <cache-path name="updates" path="folio/updates/" />
+</paths>

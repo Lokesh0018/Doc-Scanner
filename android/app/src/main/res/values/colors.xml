@@ -1,0 +1,6 @@
+<resources>
+    <color name="folio_canvas">#F5F8FC</color>
+    <color name="folio_accent">#087DBB</color>
+    <color name="folio_text">#101828</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>
