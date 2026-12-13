@@ -1,0 +1,38 @@
+{
+  "name": "shm-docscan-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SHM My Doc Scanner — private sync backend (REST, MySQL, encrypted file storage)",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "start": "node dist/index.js",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "node dist/migrate.js",
+    "test": "vitest run",
+    "setup-key": "node scripts/make-setup-key.mjs",
+    "recovery:pairing-code": "node dist/recovery.js",
+    "test:hostinger": "sh ./test-hostinger.sh",
+    "publish:android": "node scripts/publish-android.mjs"
+  },
+  "dependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.5",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.6",
+    "helmet": "9.0.0",
+    "mysql2": "3.26.6",
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/supertest": "7.2.1",
+    "supertest": "7.3.2",
+    "vitest": "5.1.2"
+  }
+}
