@@ -26,18 +26,18 @@ const deviceInput = {
 };
 
 /** Creates a device row and returns its plaintext token (shown once; only the hash is stored). */
-async function createDevice(t: Tx, workspace: Buffer, name: string, platform: 'android' | 'web') {
+export async function createDevice(t: Tx, workspace: Buffer, user: Buffer, name: string, platform: 'android' | 'web') {
   const token = randomToken(32);
   const id = uuidv7();
   await t.query(
-    `INSERT INTO paired_devices (id, workspace_id, name, platform, token_hash, token_prefix)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [uuidToBin(id), workspace, name, platform, sha256(token), token.slice(0, 8)],
+    `INSERT INTO paired_devices (id, workspace_id, user_id, name, platform, token_hash, token_prefix)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [uuidToBin(id), workspace, user, name, platform, sha256(token), token.slice(0, 8)],
   );
   return { id, token };
 }
 
-async function workspaceJson(t: Pick<Tx, 'query'>, ws: Buffer) {
+export async function workspaceJson(t: Pick<Tx, 'query'>, ws: Buffer) {
   const [rows] = await t.query<Row[]>(
     `SELECT w.id, w.name, w.storage_used, w.storage_quota,
             (SELECT COUNT(*) FROM documents d WHERE d.workspace_id = w.id AND d.deleted_at IS NULL) AS doc_count
@@ -59,7 +59,7 @@ async function workspaceJson(t: Pick<Tx, 'query'>, ws: Buffer) {
 }
 
 /** Android receives the token in the body; the web app only ever gets the HttpOnly cookie. */
-function deliverToken(deps: Deps, res: Response, platform: 'android' | 'web', token: string) {
+export function deliverToken(deps: Deps, res: Response, platform: 'android' | 'web', token: string) {
   if (platform === 'web') {
     setDeviceCookie(res, token, deps.cfg.isProd);
     return {};
@@ -72,49 +72,7 @@ export function identityRoutes(deps: Deps): Router {
   const auth = requireDevice(deps);
   const test = deps.cfg.NODE_ENV === 'test';
 
-  const bootstrapLimit = rateLimit({ windowMs: 60 * 60 * 1000, limit: test ? 1000 : 5, standardHeaders: 'draft-8', legacyHeaders: false, handler: limited });
   const exchangeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: test ? 1000 : 10, standardHeaders: 'draft-8', legacyHeaders: false, handler: limited });
-
-  // ---------- bootstrap ----------
-
-  r.get('/bootstrap/status', async (_req, res) => {
-    const [rows] = await deps.db.query<Row[]>('SELECT COUNT(*) AS n FROM workspaces');
-    res.json({ bootstrapped: Number(rows[0]?.n) > 0 });
-  });
-
-  r.post('/bootstrap', bootstrapLimit, async (req, res) => {
-    const body = z
-      .object({ setupKey: z.string().min(16).max(200), ...deviceInput })
-      .parse(req.body);
-    if (!safeEqual(sha256(body.setupKey), Buffer.from(deps.cfg.SETUP_KEY_HASH, 'hex'))) {
-      await audit(deps.db, deps, req, 'bootstrap.fail');
-      throw new AppError(401, 'UNAUTHENTICATED', 'The setup key is not correct');
-    }
-    const out = await tx(deps.db, async t => {
-      const [existing] = await t.query<Row[]>('SELECT id FROM workspaces LIMIT 1 FOR UPDATE');
-      if (existing.length) {
-        throw new AppError(409, 'ALREADY_BOOTSTRAPPED', 'This server already has a workspace. Pair this device from an existing one.');
-      }
-      const ws = uuidToBin(uuidv7());
-      try {
-        await t.query('INSERT INTO workspaces (id, storage_quota) VALUES (?, ?)', [ws, deps.cfg.STORAGE_QUOTA_BYTES]);
-      } catch (e) {
-        // uq_single_workspace: a concurrent bootstrap won the race.
-        if ((e as { code?: string }).code === 'ER_DUP_ENTRY') {
-          throw new AppError(409, 'ALREADY_BOOTSTRAPPED', 'This server already has a workspace.');
-        }
-        throw e;
-      }
-      const device = await createDevice(t, ws, body.deviceName, body.platform);
-      await audit(t, deps, req, 'bootstrap', { workspace: ws, device: uuidToBin(device.id) });
-      return { device, workspace: await workspaceJson(t, ws) };
-    });
-    res.status(201).json({
-      ...deliverToken(deps, res, body.platform, out.device.token),
-      device: { id: out.device.id, name: body.deviceName, platform: body.platform },
-      workspace: out.workspace,
-    });
-  });
 
   // ---------- pairing ----------
 
@@ -216,7 +174,14 @@ export function identityRoutes(deps: Deps): Router {
         await audit(t, deps, req, 'pair.fail', { workspace: s.workspace_id, detail: { reason: 'secret' } });
         return { fail: new AppError(401, 'UNAUTHENTICATED', 'That pairing code is not valid') };
       }
-      const device = await createDevice(t, s.workspace_id, body.deviceName, body.platform);
+      const [owner] = await t.query<Row[]>(
+        "SELECT u.id FROM paired_devices d JOIN users u ON u.id = d.user_id WHERE d.id = ? AND u.status = 'approved'",
+        [s.created_by],
+      );
+      if (!owner[0]) {
+        return { fail: new AppError(410, 'PAIRING_EXPIRED', 'This pairing code is no longer valid. Create a new one.') };
+      }
+      const device = await createDevice(t, s.workspace_id, owner[0].id as Buffer, body.deviceName, body.platform);
       await t.query('UPDATE pairing_sessions SET consumed_at = CURRENT_TIMESTAMP(3), consumed_device = ? WHERE id = ?', [
         uuidToBin(device.id),
         s.id,
@@ -291,9 +256,6 @@ export function identityRoutes(deps: Deps): Router {
       );
       if (!rows.some(d => (d.id as Buffer).equals(target))) {
         throw notFound();
-      }
-      if (rows.length <= 1) {
-        throw new AppError(409, 'LAST_DEVICE', 'You can’t remove the last paired device — you would lose access.');
       }
       await t.query('UPDATE paired_devices SET revoked_at = CURRENT_TIMESTAMP(3), revoked_by = ? WHERE id = ?', [
         me.idBin,

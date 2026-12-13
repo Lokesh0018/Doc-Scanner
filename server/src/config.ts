@@ -24,9 +24,17 @@ const schema = z.object({
   AUDIT_SALT: z.string().min(16),
   STORAGE_QUOTA_BYTES: z.coerce.number().int().positive().default(10 * 1024 ** 3),
   MAX_FILE_BYTES: z.coerce.number().int().positive().default(50 * 1024 ** 2),
+  /** Default storage for a newly approved user (admin can change it per user). */
+  DEFAULT_USER_QUOTA_BYTES: z.coerce.number().int().positive().default(2 * 1024 ** 3),
+  /** Outgoing mail for password-reset codes (e.g. smtp.hostinger.com:465). Optional: without it, resets go through the admin. */
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  MAIL_FROM: z.string().optional(),
 });
 
-export type Config = z.infer<typeof schema> & { storageKey: Buffer; isProd: boolean };
+export type Config = z.infer<typeof schema> & { storageKey: Buffer; isProd: boolean; mailEnabled: boolean };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = schema.safeParse(env);
@@ -43,5 +51,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!c.DATABASE_URL && !(c.DB_HOST && c.DB_NAME && c.DB_USER)) {
     throw new Error('Database configuration missing (DATABASE_URL or DB_HOST/DB_NAME/DB_USER)');
   }
-  return { ...c, storageKey: Buffer.from(c.STORAGE_KEY, 'base64'), isProd };
+  const mailEnabled = !!(c.SMTP_HOST && c.SMTP_USER && c.SMTP_PASS);
+  return { ...c, storageKey: Buffer.from(c.STORAGE_KEY, 'base64'), isProd, mailEnabled };
 }

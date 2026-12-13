@@ -16,17 +16,19 @@
     "migrate": "node dist/migrate.js",
     "test": "vitest run",
     "setup-key": "node scripts/make-setup-key.mjs",
-    "recovery:pairing-code": "node dist/recovery.js",
     "test:hostinger": "sh ./test-hostinger.sh",
-    "publish:android": "node scripts/publish-android.mjs"
+    "publish:android": "node scripts/publish-android.mjs",
+    "recovery:admin-password": "node dist/recovery.js"
   },
   "dependencies": {
     "@types/express": "5.0.6",
     "@types/node": "24.19.5",
+    "@types/nodemailer": "8.0.2",
     "express": "5.3.0",
     "express-rate-limit": "8.7.6",
     "helmet": "9.0.0",
     "mysql2": "3.26.6",
+    "nodemailer": "10.6.6",
     "typescript": "6.0.3",
     "zod": "4.6.7"
   },

@@ -28,6 +28,8 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
   let android: string; // bootstrap device token
   let androidId: string;
   let store: EncryptedStore;
+  const mail: { to: string; subject: string; text: string }[] = [];
+  const ADMIN = { name: 'Asha Admin', email: 'admin@example.test', password: 'correct-horse-42' };
 
   const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
   const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -58,13 +60,14 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
       SETUP_KEY_HASH: createHash('sha256').update(SETUP_KEY).digest('hex'),
       AUDIT_SALT: 'test-audit-salt-0123456789',
       STORAGE_QUOTA_BYTES: 200 * 1024 * 1024,
+      DEFAULT_USER_QUOTA_BYTES: 200 * 1024 * 1024,
       MAX_FILE_BYTES: 50 * 1024 * 1024,
       isProd: false,
     } as unknown as Config;
     cfg.storageKey = Buffer.from(cfg.STORAGE_KEY, 'base64');
     store = new EncryptedStore(dir, cfg.storageKey);
     await store.init();
-    app = createApp({ cfg, db, store });
+    app = createApp({ cfg, db, store, mailer: { enabled: true, send: async m => void mail.push(m) } });
   });
 
   afterAll(async () => {
@@ -80,18 +83,30 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
     expect(r.body).toMatchObject({ status: 'ok', db: 'ok', storage: 'ok' });
   });
 
-  it('rejects a wrong setup key and bootstraps with the right one, exactly once', async () => {
-    expect((await request(app).get('/api/bootstrap/status')).body).toEqual({ bootstrapped: false });
-    const bad = await request(app).post('/api/bootstrap').send({ setupKey: 'wrong-key-wrong-key-123', deviceName: 'Pixel', platform: 'android' });
+  it('creates the first administrator with the setup key, exactly once', async () => {
+    expect((await request(app).get('/api/auth/status')).body).toEqual({ hasAdmin: false, passwordResetByEmail: true });
+    const bad = await request(app).post('/api/auth/setup').send({ setupKey: 'wrong-key-wrong-key-123', ...ADMIN, deviceName: 'Pixel', platform: 'android' });
     expect(bad.status).toBe(401);
-    const ok = await request(app).post('/api/bootstrap').send({ setupKey: SETUP_KEY, deviceName: 'Pixel', platform: 'android' });
+    const weak = await request(app).post('/api/auth/setup').send({ setupKey: SETUP_KEY, ...ADMIN, password: 'short', deviceName: 'Pixel', platform: 'android' });
+    expect(weak.status).toBe(400);
+    const ok = await request(app).post('/api/auth/setup').send({ setupKey: SETUP_KEY, ...ADMIN, email: ' Admin@Example.TEST ', deviceName: 'Pixel', platform: 'android' });
     expect(ok.status).toBe(201);
     expect(ok.body.deviceToken).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+    expect(ok.body.user).toMatchObject({ email: ADMIN.email, role: 'admin', status: 'approved' });
     android = ok.body.deviceToken;
     androidId = ok.body.device.id;
-    const again = await request(app).post('/api/bootstrap').send({ setupKey: SETUP_KEY, deviceName: 'X', platform: 'android' });
+    const again = await request(app).post('/api/auth/setup').send({ setupKey: SETUP_KEY, ...ADMIN, email: 'x@example.test', deviceName: 'X', platform: 'android' });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('ALREADY_BOOTSTRAPPED');
+    expect((await request(app).get('/api/bootstrap/status')).body).toEqual({ bootstrapped: true });
+  });
+
+  it('stores passwords only as scrypt hashes', async () => {
+    const [rows] = await db.query('SELECT password_hash FROM users');
+    for (const r of rows as { password_hash: string }[]) {
+      expect(r.password_hash).toMatch(/^scrypt\$32768\$8\$1\$/);
+      expect(r.password_hash).not.toContain(ADMIN.password);
+    }
   });
 
   it('never stores tokens in plaintext', async () => {
@@ -447,7 +462,7 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
 
   // ---------- devices ----------
 
-  it('revokes a device immediately and protects the last device', async () => {
+  it('revokes a device immediately, and a user can sign out their own device', async () => {
     const list = await request(app).get('/api/devices').set(bearer(android));
     expect((list.body as { id: string }[]).some(d => d.id === webId)).toBe(true);
     const rev = await request(app).delete(`/api/devices/${webId}`).set(bearer(android));
@@ -463,17 +478,157 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
         await request(app).delete(`/api/devices/${d.id}`).set(bearer(android));
       }
     }
-    const last = await request(app).delete(`/api/devices/${androidId}`).set(bearer(android));
-    expect(last.status).toBe(409);
-    expect(last.body.error.code).toBe('LAST_DEVICE');
+    // Signing in again gives a fresh session; signing out ends it.
+    const again = await request(app).post('/api/auth/login').send({ email: ADMIN.email, password: ADMIN.password, deviceName: 'Pixel', platform: 'android' });
+    expect(again.status).toBe(201);
+    const out = await request(app).post('/api/auth/logout').set(bearer(again.body.deviceToken));
+    expect(out.status).toBe(204);
+    expect((await request(app).get('/api/me').set(bearer(again.body.deviceToken))).status).toBe(401);
+  });
+
+
+  // ---------- accounts ----------
+
+  const USER = { name: 'Ravi', email: 'ravi@example.test', password: 'scanner-2026' };
+  const login = (email: string, password: string, platform: 'android' | 'web' = 'android') =>
+    request(app).post('/api/auth/login').send({ email, password, deviceName: 'Phone', platform });
+
+  it('registers a user as pending; they cannot sign in until approved', async () => {
+    const reg = await request(app).post('/api/auth/register').send(USER);
+    expect(reg.status).toBe(202);
+    // Same answer for a duplicate (no enumeration), and the original password still applies.
+    const dupe = await request(app).post('/api/auth/register').send({ ...USER, password: 'other-pass-99' });
+    expect(dupe.status).toBe(202);
+    const wrong = await login(USER.email, 'nope-nope-1');
+    expect(wrong.body.error.code).toBe('INVALID_CREDENTIALS');
+    const unknown = await login('nobody@example.test', USER.password);
+    expect(unknown.body.error.code).toBe('INVALID_CREDENTIALS');
+    const pending = await login(USER.email, USER.password);
+    expect(pending.status).toBe(403);
+    expect(pending.body.error.code).toBe('ACCOUNT_PENDING');
+  });
+
+  let adminTok = '';
+  let userId = '';
+  let userTok = '';
+
+  it('lets only admins list and approve users, with a per-user quota', async () => {
+    adminTok = (await login(ADMIN.email, ADMIN.password)).body.deviceToken;
+    const asUserForbidden = await request(app).get('/api/admin/users');
+    expect(asUserForbidden.status).toBe(401);
+    const list = await request(app).get('/api/admin/users?status=pending').set(bearer(adminTok));
+    expect(list.status).toBe(200);
+    const pending = (list.body as { id: string; email: string; status: string }[]).find(u => u.email === USER.email)!;
+    expect(pending.status).toBe('pending');
+    userId = pending.id;
+    const ok = await request(app).post(`/api/admin/users/${userId}/approve`).set(bearer(adminTok)).send({ storageQuota: 100 * 1024 * 1024 });
+    expect(ok.status).toBe(200);
+    expect(mail.some(m => m.to === USER.email && /approved/i.test(m.text))).toBe(true);
+
+    const signedIn = await login(USER.email, USER.password);
+    expect(signedIn.status).toBe(201);
+    userTok = signedIn.body.deviceToken;
+    expect(signedIn.body.workspace.storageQuota).toBe(100 * 1024 * 1024);
+    const notAdmin = await request(app).get('/api/admin/users').set(bearer(userTok));
+    expect(notAdmin.status).toBe(403);
+  });
+
+  it('keeps each user’s documents private to their own workspace', async () => {
+    const mine = await request(app).get('/api/documents').set(bearer(userTok));
+    expect(mine.body.items).toEqual([]);
+    const adminDocs = await request(app).get('/api/documents').set(bearer(adminTok));
+    const someAdminDoc = (adminDocs.body.items as { id: string }[])[0];
+    if (someAdminDoc) {
+      expect((await request(app).get(`/api/documents/${someAdminDoc.id}`).set(bearer(userTok))).status).toBe(404);
+    }
+    // Same login on web shares the same workspace.
+    const web = await login(USER.email, USER.password, 'web');
+    expect(web.body.deviceToken).toBeUndefined();
+    expect(web.body.workspace.id).toBe((await request(app).get('/api/me').set(bearer(userTok))).body.workspace.id);
+  });
+
+  it('resets a forgotten password with a one-time emailed code', async () => {
+    mail.length = 0;
+    const f = await request(app).post('/api/auth/forgot').send({ email: USER.email });
+    expect(f.status).toBe(202);
+    const sent = mail.find(m => m.to === USER.email)!;
+    const code = /\b(\d{6})\b/.exec(sent.subject)![1]!;
+    const unknown = await request(app).post('/api/auth/forgot').send({ email: 'nobody@example.test' });
+    expect(unknown.status).toBe(202);
+    expect(mail.filter(m => m.to === 'nobody@example.test')).toHaveLength(0);
+
+    const wrong = await request(app).post('/api/auth/reset').send({ email: USER.email, code: code === '000000' ? '111111' : '000000', password: 'new-pass-2027' });
+    expect(wrong.body.error.code).toBe('INVALID_CODE');
+    const ok = await request(app).post('/api/auth/reset').send({ email: USER.email, code, password: 'new-pass-2027' });
+    expect(ok.status).toBe(200);
+    // Single use, old sessions signed out, old password gone.
+    expect((await request(app).post('/api/auth/reset').send({ email: USER.email, code, password: 'another-1-pass' })).status).toBe(400);
+    expect((await request(app).get('/api/me').set(bearer(userTok))).status).toBe(401);
+    expect((await login(USER.email, USER.password)).status).toBe(401);
+    userTok = (await login(USER.email, 'new-pass-2027')).body.deviceToken;
+    expect(userTok).toBeTruthy();
+  });
+
+  it('locks the code after 5 wrong attempts', async () => {
+    mail.length = 0;
+    await request(app).post('/api/auth/forgot').send({ email: USER.email });
+    const code = /\b(\d{6})\b/.exec(mail[0]!.subject)![1]!;
+    const other = code === '123456' ? '654321' : '123456';
+    for (let i = 0; i < 5; i++) {
+      await request(app).post('/api/auth/reset').send({ email: USER.email, code: other, password: 'x-pass-12345' });
+    }
+    const right = await request(app).post('/api/auth/reset').send({ email: USER.email, code, password: 'x-pass-12345' });
+    expect(right.body.error.code).toBe('INVALID_CODE');
+  });
+
+  it('disabling an account signs it out everywhere; enabling restores the same workspace', async () => {
+    const ws = (await request(app).get('/api/me').set(bearer(userTok))).body.workspace.id;
+    expect((await request(app).post(`/api/admin/users/${userId}/disable`).set(bearer(adminTok))).status).toBe(200);
+    const me = await request(app).get('/api/me').set(bearer(userTok));
+    expect(me.status).toBe(401);
+    expect((await login(USER.email, 'new-pass-2027')).body.error.code).toBe('ACCOUNT_DISABLED');
+    expect((await request(app).post(`/api/admin/users/${userId}/enable`).set(bearer(adminTok))).status).toBe(200);
+    const back = await login(USER.email, 'new-pass-2027');
+    expect(back.body.workspace.id).toBe(ws);
+  });
+
+  it('protects the last administrator and lets admins issue a temporary password', async () => {
+    const adminId = (await request(app).get('/api/me').set(bearer(adminTok))).body.user.id;
+    const demote = await request(app).patch(`/api/admin/users/${adminId}`).set(bearer(adminTok)).send({ role: 'user' });
+    expect(demote.body.error.code).toBe('LAST_ADMIN');
+    const tmp = await request(app).post(`/api/admin/users/${userId}/reset-password`).set(bearer(adminTok));
+    expect(tmp.body.temporaryPassword).toMatch(/^[A-Za-z0-9_-]{12,}$/);
+    expect((await login(USER.email, tmp.body.temporaryPassword)).status).toBe(201);
+  });
+
+  it('rejects and deletes requests that were never approved', async () => {
+    await request(app).post('/api/auth/register').send({ name: 'Spam', email: 'spam@example.test', password: 'spam-spam-1' });
+    const list = await request(app).get('/api/admin/users?status=pending').set(bearer(adminTok));
+    const spam = (list.body as { id: string; email: string }[]).find(u => u.email === 'spam@example.test')!;
+    expect((await request(app).post(`/api/admin/users/${spam.id}/reject`).set(bearer(adminTok))).status).toBe(200);
+    expect((await login('spam@example.test', 'spam-spam-1')).body.error.code).toBe('ACCOUNT_REJECTED');
+    expect((await request(app).delete(`/api/admin/users/${spam.id}`).set(bearer(adminTok))).status).toBe(204);
+    expect((await request(app).delete(`/api/admin/users/${userId}`).set(bearer(adminTok))).status).toBe(409);
+  });
+
+  it('locks an account after 10 wrong passwords', async () => {
+    for (let i = 0; i < 10; i++) {
+      await login(USER.email, 'wrong-pass-0');
+    }
+    const locked = await login(USER.email, 'new-pass-2027');
+    expect(locked.status).toBe(429);
+    expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
   });
 
   it('writes an audit trail without secrets or raw IPs', async () => {
     const [rows] = await db.query('SELECT action, detail, ip_hash FROM audit_events');
     const actions = (rows as { action: string }[]).map(r => r.action);
-    expect(actions).toEqual(expect.arrayContaining(['bootstrap', 'pair.create', 'pair.exchange', 'pair.fail', 'device.revoke']));
+    expect(actions).toEqual(expect.arrayContaining(['setup', 'pair.create', 'pair.exchange', 'pair.fail', 'device.revoke', 'auth.register', 'auth.login', 'auth.fail', 'admin.approve', 'auth.reset', 'admin.disable']));
     const dump = JSON.stringify(rows);
     expect(dump).not.toContain(SETUP_KEY);
     expect(dump).not.toContain('127.0.0.1');
+    expect(dump).not.toContain(ADMIN.password);
+    expect(dump).not.toContain('new-pass-2027');
+    expect(dump).not.toContain(USER.email);
   });
 });

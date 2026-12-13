@@ -53,7 +53,7 @@ export function requireDevice(deps: Deps): RequestHandler {
         viaCookie = !!token;
       }
       if (!token || token.length < 20 || token.length > 200) {
-        throw new AppError(401, 'UNAUTHENTICATED', 'This device is not paired');
+        throw new AppError(401, 'UNAUTHENTICATED', 'Please sign in');
       }
       if (viaCookie && UNSAFE.has(req.method)) {
         const origin = req.headers.origin;
@@ -63,15 +63,19 @@ export function requireDevice(deps: Deps): RequestHandler {
         }
       }
       const [rows] = await deps.db.query<Row[]>(
-        `SELECT id, workspace_id, name, platform, revoked_at FROM paired_devices WHERE token_hash = ?`,
+        `SELECT d.id, d.workspace_id, d.name, d.platform, d.revoked_at, d.user_id, u.role, u.status
+           FROM paired_devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ?`,
         [sha256(token)],
       );
       const d = rows[0];
       if (!d) {
-        throw new AppError(401, 'UNAUTHENTICATED', 'This device is not paired');
+        throw new AppError(401, 'UNAUTHENTICATED', 'Please sign in');
       }
       if (d.revoked_at) {
-        throw new AppError(401, 'DEVICE_REVOKED', 'This device was removed from the workspace');
+        throw new AppError(401, 'DEVICE_REVOKED', 'You were signed out on this device. Sign in again.');
+      }
+      if (d.status !== 'approved') {
+        throw new AppError(401, 'ACCOUNT_DISABLED', 'This account is not active. Contact your administrator.');
       }
       const device: AuthedDevice = {
         id: binToUuid(d.id as Buffer)!,
@@ -81,6 +85,9 @@ export function requireDevice(deps: Deps): RequestHandler {
         name: d.name as string,
         platform: d.platform as 'android' | 'web',
         viaCookie,
+        userId: binToUuid(d.user_id as Buffer)!,
+        userBin: d.user_id as Buffer,
+        role: d.role as 'user' | 'admin',
       };
       res.locals.device = device;
       // Best-effort; never blocks the request.
@@ -95,3 +102,12 @@ export function requireDevice(deps: Deps): RequestHandler {
 }
 
 export const deviceOf = (res: Response): AuthedDevice => res.locals.device as AuthedDevice;
+
+/** Use after requireDevice. Admins manage accounts; they never get access to other users' documents. */
+export const requireAdmin: RequestHandler = (_req, res, next) => {
+  if (deviceOf(res).role !== 'admin') {
+    next(new AppError(403, 'FORBIDDEN', 'Administrator access is required'));
+    return;
+  }
+  next();
+};

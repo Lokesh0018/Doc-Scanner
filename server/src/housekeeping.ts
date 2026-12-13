@@ -7,7 +7,7 @@ export const RESTORE_DAYS = 30;
 /** Uploads that make no progress for this long are abandoned and their partial file removed. */
 export const ABANDONED_UPLOAD_DAYS = 7;
 
-export type HousekeepingReport = { purgedDocuments: number; freedBytes: number; abandonedUploads: number; expiredPairings: number };
+export type HousekeepingReport = { purgedDocuments: number; freedBytes: number; abandonedUploads: number; expiredPairings: number; orphanWorkspaces: number };
 
 const keyOf = (stored: unknown) => (typeof stored === 'string' && stored ? stored.split('|')[0]! : null);
 
@@ -17,7 +17,7 @@ const keyOf = (stored: unknown) => (typeof stored === 'string' && stored ? store
  * only after the database no longer references them.
  */
 export async function runHousekeeping(db: Db, store: EncryptedStore): Promise<HousekeepingReport> {
-  const report: HousekeepingReport = { purgedDocuments: 0, freedBytes: 0, abandonedUploads: 0, expiredPairings: 0 };
+  const report: HousekeepingReport = { purgedDocuments: 0, freedBytes: 0, abandonedUploads: 0, expiredPairings: 0, orphanWorkspaces: 0 };
 
   // 1. Purge documents deleted more than RESTORE_DAYS ago. The row stays as a tombstone so every
   //    device learns about it through the sync feed ('purged' event).
@@ -78,6 +78,22 @@ export async function runHousekeeping(db: Db, store: EncryptedStore): Promise<Ho
   const [p] = await db.query<ResultSetHeader>('DELETE FROM pairing_sessions WHERE expires_at < CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY');
   report.expiredPairings = p.affectedRows;
 
+  // 4. Spent or expired password-reset codes.
+  await db.query('DELETE FROM password_resets WHERE expires_at < CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY');
+
+  // 5. Files of workspaces that no longer exist (e.g. the pre-accounts data removed by migration 002).
+  const dirs = await store.workspaceDirs();
+  if (dirs.length) {
+    const [live] = await db.query<Row[]>('SELECT id FROM workspaces');
+    const keep = new Set(live.map(w => binToUuid(w.id as Buffer)));
+    for (const d of dirs) {
+      if (!keep.has(d)) {
+        await store.removeWorkspaceDir(d).catch(() => {});
+        report.orphanWorkspaces += 1;
+      }
+    }
+  }
+
   return report;
 }
 
@@ -89,8 +105,8 @@ export function scheduleHousekeeping(db: Db, store: EncryptedStore, log: (m: str
     running = true;
     try {
       const r = await runHousekeeping(db, store);
-      if (r.purgedDocuments || r.abandonedUploads || r.expiredPairings) {
-        log(`housekeeping: purged ${r.purgedDocuments} docs (${r.freedBytes} bytes), abandoned ${r.abandonedUploads} uploads, removed ${r.expiredPairings} pairings`);
+      if (r.purgedDocuments || r.abandonedUploads || r.expiredPairings || r.orphanWorkspaces) {
+        log(`housekeeping: purged ${r.purgedDocuments} docs (${r.freedBytes} bytes), abandoned ${r.abandonedUploads} uploads, removed ${r.expiredPairings} pairings, ${r.orphanWorkspaces} orphaned workspace folders`);
       }
     } catch (e) {
       log(`housekeeping failed: ${(e as Error).message}`);

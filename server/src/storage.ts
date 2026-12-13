@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -165,6 +165,23 @@ export class EncryptedStore {
     } finally {
       await file.close();
     }
+  }
+
+  /** Workspace ids that have a folder under blobs/ (for the orphan sweep). */
+  async workspaceDirs(): Promise<string[]> {
+    try {
+      return (await readdir(this.resolve('blobs'), { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Deletes every file of a workspace that no longer exists in the database. */
+  async removeWorkspaceDir(workspaceId: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}$/.test(workspaceId)) {
+      throw new StorageError('Invalid workspace id');
+    }
+    await rm(this.resolve(path.join('blobs', workspaceId)), { recursive: true, force: true });
   }
 
   /** Removes a scratch file (e.g. a partial upload) by its plain name. */

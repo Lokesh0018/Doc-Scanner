@@ -1,3 +1,4 @@
+import { accountRoutes } from './routes/accounts.js';
 import { appUpdateRoutes } from './routes/app-updates.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -87,6 +88,7 @@ export function createApp(deps: Deps): Express {
   });
 
   api.use(appUpdateRoutes(deps.releasesDir));
+  api.use(accountRoutes(deps));
   api.use(identityRoutes(deps));
   api.use(documentRoutes(deps));
   api.use((_req, _res, next) => next(notFound()));

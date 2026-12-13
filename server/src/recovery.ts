@@ -1,27 +1,33 @@
 /**
- * Lost every paired device? Run on the server: `npm run recovery:pairing-code`.
- * Prints a one-time pairing code valid for 5 minutes. Requires shell access to the server.
+ * Locked out of every administrator account? Run on the server (or anywhere with DB access):
+ *   npm run recovery:admin-password -- admin@example.com
+ * Prints a temporary password for that administrator and signs out all of their devices.
  */
+import { hashPassword, tempPassword } from './crypto.js';
 import { loadConfig } from './config.js';
-import { formatShortCode, newShortCode, randomToken, sha256, uuidv7 } from './crypto.js';
-import { createPool, uuidToBin, type Row } from './db.js';
+import { createPool, type Row } from './db.js';
 
+const email = (process.argv[2] ?? '').trim().toLowerCase();
+if (!email) {
+  console.error('Usage: npm run recovery:admin-password -- <admin email>');
+  process.exit(2);
+}
 const cfg = loadConfig();
 const db = createPool(cfg);
 try {
-  const [rows] = await db.query<Row[]>('SELECT id FROM workspaces LIMIT 1');
-  const ws = rows[0]?.id as Buffer | undefined;
-  if (!ws) {
-    console.log('No workspace exists yet. Use the setup key in the app instead.');
+  const [rows] = await db.query<Row[]>("SELECT id FROM users WHERE email = ? AND role = 'admin'", [email]);
+  const u = rows[0];
+  if (!u) {
+    console.log('No administrator with that email. (Before any admin exists, use the setup key in the app.)');
   } else {
-    const code = newShortCode();
+    const temp = `${tempPassword()}7`;
     await db.query(
-      `INSERT INTO pairing_sessions (id, workspace_id, created_by, secret_hash, short_code_hash, expires_at)
-       VALUES (?, ?, NULL, ?, ?, ?)`,
-      [uuidToBin(uuidv7()), ws, sha256(randomToken(16)), sha256(code), new Date(Date.now() + 5 * 60 * 1000)],
+      "UPDATE users SET password_hash = ?, status = 'approved', failed_logins = 0, locked_until = NULL, password_changed_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
+      [await hashPassword(temp), u.id],
     );
-    await db.query("INSERT INTO audit_events (workspace_id, action) VALUES (?, 'pair.recovery')", [ws]);
-    console.log(`One-time pairing code (valid 5 minutes): ${formatShortCode(code)}`);
+    await db.query('UPDATE paired_devices SET revoked_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND revoked_at IS NULL', [u.id]);
+    await db.query("INSERT INTO audit_events (action) VALUES ('admin.recovery')");
+    console.log(`Temporary password for ${email}: ${temp}\nSign in and change it under Settings → Password.`);
   }
 } finally {
   await db.end();

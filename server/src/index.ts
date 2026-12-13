@@ -3,6 +3,7 @@ import { createPool } from './db.js';
 import { migrate } from './migrate.js';
 import { createApp } from './app.js';
 import { EncryptedStore } from './storage.js';
+import { createMailer } from './mailer.js';
 import { scheduleHousekeeping } from './housekeeping.js';
 
 const cfg = loadConfig();
@@ -16,7 +17,7 @@ async function main() {
   if (applied.length) {
     console.log(`migrations applied: ${applied.length}`);
   }
-  const app = createApp({ cfg, db, store });
+  const app = createApp({ cfg, db, store, mailer: createMailer(cfg) });
   const server = app.listen(cfg.PORT, () => console.log(`listening on ${cfg.PORT}`));
   // Uploads arrive in 4 MB chunks; keep request timeouts generous but finite.
   server.requestTimeout = 120_000;
