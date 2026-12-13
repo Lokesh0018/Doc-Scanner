@@ -164,3 +164,10 @@ CREATE TABLE schema_migrations (
 - Mark `uploading` versions with no progress for 7 days as `failed` and delete their partial file (quota is charged only at commit).
 - Delete pairing sessions that expired more than 1 day ago.
 - Covered by two real-database tests (purge + quota + 410 + feed + idempotency; abandoned upload).
+
+## Accounts (migration `002_accounts`, 2026-12-13)
+- `users`: `email` (unique, lower-cased), `name`, `password_hash` (`scrypt$N$r$p$salt$hash`), `role` (`user`/`admin`), `status` (`pending` → `approved` / `rejected`; `approved` ↔ `disabled`), `workspace_id` (unique; created on approval), lockout fields (`failed_logins`, `locked_until`), `decided_at/by`, `last_login_at`.
+- `workspaces`: no longer a singleton; one per approved user. `storage_quota` is the user's limit (default `DEFAULT_USER_QUOTA_BYTES` = 2 GB).
+- `paired_devices.user_id` (NOT NULL, cascade): every sign-in creates a device session for that user in their workspace.
+- `password_resets`: SHA-256 of `userId:code`, 10-minute expiry, 5 attempts, newest code only.
+- The migration deletes all pre-account workspaces and audit events ("start fresh", owner decision); their encrypted files are removed by the housekeeping orphan sweep.

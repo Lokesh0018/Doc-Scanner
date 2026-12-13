@@ -210,3 +210,8 @@ Every dependency is pinned to an exact version.
 ## D-41 · Server-side retention runs in-process
 - `housekeeping.ts` runs 1 min after boot and every 6 h with `unref()` timers instead of Hostinger cron: no shell command format to depend on, and the jobs are idempotent and row-locked, so overlapping runs are safe.
 
+## D-42 · Email + password accounts with admin approval (supersedes "no login", D-19 single workspace)
+- **Decision (owner, 2026-12-13):** users register with email + password; an admin approves; each user gets a private workspace shared by all their devices. The first admin is created with the existing setup key. Existing data was discarded ("start fresh").
+- **How:** a sign-in is just a new device session (`paired_devices.user_id`), so sync, quotas, revocation and the Android Keystore token storage are unchanged. QR pairing remains as a shortcut that signs the new device in as the code's creator.
+- **Passwords:** Node's built-in scrypt (no native dependency). **Resets:** 6-digit code by email via SMTP (`nodemailer` 10.6.6, the only new dependency); without SMTP the admin issues a temporary password.
+- **Per-user quota:** admin-set, default 2 GB.

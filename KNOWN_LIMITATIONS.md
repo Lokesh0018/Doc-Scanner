@@ -58,3 +58,11 @@ limitations of the build; nothing here is hidden behind a fake UI.
 | I-01 | The detector is validated on synthetic scenes: an angled page on a dark surface, white paper on a light table, and a cluttered scene with no document. A real-photo test set (receipts, ID cards, glare, curled paper, multiple documents) is still to be collected and evaluated in Phase 3. |
 | I-02 | Curled or folded pages cannot be flattened; perspective correction assumes a planar quadrilateral. This is inherent to the approach. |
 | I-03 | Low-confidence detections return `found=false` rather than guessing. The UI must offer manual cropping (Phase 3). |
+
+## Accounts
+| # | Limitation | Notes |
+|---|---|---|
+| A-01 | Password-reset emails need an SMTP mailbox (`SMTP_*` env vars). shmtech.in has no mailbox yet, so until one is configured "Forgot password" tells users to ask the admin, who issues a temporary password. | DEPLOYMENT_GUIDE |
+| A-02 | Admins can't see or recover other users' documents (privacy by design); a user who loses access needs the admin to reset their password. | |
+| A-03 | Deleting an approved account (and its files) isn't available; disable it instead. | Possible follow-up |
+| A-04 | No two-factor authentication. | Possible follow-up |

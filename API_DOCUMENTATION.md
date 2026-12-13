@@ -1,4 +1,4 @@
-# REST API — v1 (draft for review)
+# REST API — v1
 
 Base path `/api`. JSON unless noted. Times are ISO-8601 UTC. IDs are UUID strings.
 
@@ -6,7 +6,9 @@ Base path `/api`. JSON unless noted. Times are ISO-8601 UTC. IDs are UUID string
 - **Android:** `Authorization: Bearer <deviceToken>`.
 - **Web:** `HttpOnly; Secure; SameSite=Strict` cookie `shm_dt`. Requests that change state must also send `X-SHM-Client: web`, and the server checks `Origin`.
 
-Unauthenticated endpoints: `/api/health`, `/api/bootstrap/status`, `/api/bootstrap`, `/api/pairing/exchange`.
+Unauthenticated endpoints: `/api/health`, `/api/auth/*` (except logout), `/api/bootstrap/status`, `/api/pairing/exchange`, `/api/app/android/*`.
+
+**Accounts (from 2026-12-13):** users sign in with email + password. A new registration is `pending` until an administrator approves it. Each approved user owns one private workspace; every sign-in on a phone or browser creates a *device session* in that workspace, so the same login on web and mobile sees the same files. Admins manage accounts but can't open other users' documents.
 
 **Errors** use one shape: `{ "error": { "code": "STRING_CODE", "message": "Human readable", "requestId": "…" } }`.
 No stack traces, SQL or file paths ever reach a client.
@@ -14,24 +16,54 @@ No stack traces, SQL or file paths ever reach a client.
 | HTTP | Codes |
 |---|---|
 | 400 | `VALIDATION_FAILED` (with `details[]`) |
-| 401 | `UNAUTHENTICATED`, `DEVICE_REVOKED` |
-| 403 | `FORBIDDEN` |
+| 400 | `INVALID_CODE` (password reset) |
+| 401 | `UNAUTHENTICATED`, `DEVICE_REVOKED` (signed out), `ACCOUNT_DISABLED` (session of a disabled account), `INVALID_CREDENTIALS` |
+| 403 | `FORBIDDEN` (not an admin), `ACCOUNT_PENDING`, `ACCOUNT_REJECTED`, `ACCOUNT_DISABLED` (sign-in) |
 | 404 | `NOT_FOUND` (also used for other workspaces' ids, so existence isn't leaked) |
 | 409 | `REVISION_CONFLICT` (body contains current `document`), `ALREADY_BOOTSTRAPPED`, `UPLOAD_OFFSET_MISMATCH` |
 | 410 | `PAIRING_EXPIRED` |
 | 413 | `FILE_TOO_LARGE`, `QUOTA_EXCEEDED` |
 | 415 | `UNSUPPORTED_TYPE` |
 | 422 | `CHECKSUM_MISMATCH` |
-| 429 | `RATE_LIMITED` (`Retry-After` header) |
+| 429 | `RATE_LIMITED` (`Retry-After` header), `ACCOUNT_LOCKED` (10 wrong passwords → 15 min) |
+| 502/503 | `MAIL_FAILED`, `RESET_UNAVAILABLE` (email not configured: ask the admin) |
 
 ---
 
-## Health & bootstrap
+## Health
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /api/health` | — | `{status:"ok", db:"ok", storage:"ok", version}`. Exposes no secrets. |
-| `GET /api/bootstrap/status` | — | `{bootstrapped: boolean}`. The UI uses it to show either first-run setup or pairing. |
-| `POST /api/bootstrap` | — | Body `{setupKey, deviceName, platform}` → `201 {deviceToken, device, workspace}`. Fails with `409 ALREADY_BOOTSTRAPPED` once a workspace exists. Rate-limited to 5 per IP per hour. |
+
+## Accounts
+Shapes: `User = {id, email, name, role: "user"|"admin", status: "pending"|"approved"|"rejected"|"disabled"}`; `Workspace = {id, name, storageUsed, storageQuota, documentCount, serverTime}`; `Device = {id, name, platform}`.
+Sign-in responses: `201 {deviceToken?, device, user, workspace}`. `deviceToken` is returned **only for `platform:"android"`**; the web gets the HttpOnly cookie instead.
+Password rule: 8–128 characters, letters and at least one number. Emails are trimmed and lower-cased.
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| `GET /api/auth/status` | — | `{hasAdmin, passwordResetByEmail}`. No admin yet → show "Create administrator". `passwordResetByEmail:false` → hide "Forgot password" and say "ask your administrator". |
+| `POST /api/auth/setup` | — | `{setupKey, name, email, password, deviceName, platform}` → sign-in response. Creates the first admin (approved) only while no admin exists; else `409 ALREADY_BOOTSTRAPPED`. 5/h per IP. |
+| `POST /api/auth/register` | — | `{name, email, password}` → `202 {status:"pending", message}`. Same answer if the email exists (no enumeration). 10/h per IP. |
+| `POST /api/auth/login` | — | `{email, password, deviceName, platform}` → sign-in response. Errors: `401 INVALID_CREDENTIALS`, `403 ACCOUNT_PENDING / ACCOUNT_REJECTED / ACCOUNT_DISABLED` (only after a correct password), `429 ACCOUNT_LOCKED`. 20/15 min per IP. |
+| `POST /api/auth/logout` | device | Ends this device session (`204`); clears the web cookie. |
+| `POST /api/auth/forgot` | — | `{email}` → `202` always (no enumeration). Emails a 6-digit code valid 10 min (max 3/h per account; a new code cancels older ones). `503 RESET_UNAVAILABLE` if email isn't configured. |
+| `POST /api/auth/reset` | — | `{email, code, password}` → `200`. 5 wrong codes kill that code. Success signs the account out everywhere. Errors `400 INVALID_CODE`. |
+| `GET /api/me` | device | `{user, workspace}`. |
+| `POST /api/me/password` | device | `{currentPassword, newPassword}` → `204`; signs out all other devices. |
+
+## Administration (role `admin`)
+| Method & path | Purpose |
+|---|---|
+| `GET /api/admin/users?status=` | `[User & {createdAt, lastLoginAt, decidedAt, storageUsed, storageQuota, activeDevices, documentCount}]`, pending first. |
+| `POST /api/admin/users/:id/approve` | Optional `{storageQuota}` (bytes, 50 MB–1 TB; default 2 GB). Creates the user's workspace; emails them if mail is configured. |
+| `POST /api/admin/users/:id/reject` | Pending → rejected. |
+| `POST /api/admin/users/:id/disable` / `enable` | Disable signs the user out everywhere; enable restores the same workspace and files. Can't disable yourself or the last admin. |
+| `PATCH /api/admin/users/:id` | `{storageQuota?, role?}`. `409 LAST_ADMIN` protects the last administrator. |
+| `POST /api/admin/users/:id/reset-password` | `{temporaryPassword}` shown once; signs the user out everywhere. Fallback when email isn't available. |
+| `DELETE /api/admin/users/:id` | Deletes a pending/rejected request (never an account with a workspace). |
+
+`GET /api/bootstrap/status` → `{bootstrapped}` remains for app versions before accounts; `POST /api/bootstrap` is removed.
 
 ## Pairing
 | Method & path | Auth | Purpose |
@@ -39,7 +71,7 @@ No stack traces, SQL or file paths ever reach a client.
 | `POST /api/pairing` | device | Creates a session → `201 {sessionId, secret, shortCode, qrPayload, expiresAt}`. At most 3 active sessions per workspace. |
 | `GET /api/pairing/:sessionId` | device (creator) | `{status: "pending"|"consumed"|"expired", device?}`. Lets the screen show "Pixel 8 joined". |
 | `DELETE /api/pairing/:sessionId` | device | Cancel a session. |
-| `POST /api/pairing/exchange` | — | Body `{sessionId, secret}` **or** `{shortCode}`, plus `{deviceName, platform}` → `201 {deviceToken, device, workspace}`. Single use. Limits: 5 failed attempts per session, 10 per IP per 15 min. |
+| `POST /api/pairing/exchange` | — | Body `{sessionId, secret}` **or** `{shortCode}`, plus `{deviceName, platform}` → `201 {deviceToken, device, workspace}`. The new device is signed in **as the user who created the code** (a shortcut for adding your own phone without typing the password). Single use. Limits: 5 failed attempts per session, 10 per IP per 15 min. |
 
 ## Workspace & devices
 | Method & path | Auth | Purpose |

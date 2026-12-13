@@ -137,3 +137,12 @@ cd web && npm run build && npm test                # Phase 8+
 /web                   React web app
 /docs                  ARCHITECTURE.md, DESIGN_SPEC.md, licenses/
 ```
+
+## Phase 12 — User accounts with admin approval (2026-12-13)
+- [x] Server: migration `002_accounts` (users, per-user workspaces, password resets; pre-account data removed — "start fresh"), scrypt passwords, register → pending → admin approve/reject/disable/enable, per-user quota (default 2 GB), login lockout, emailed 6-digit reset codes (needs SMTP), admin temporary passwords, admin recovery script, orphaned-file sweep
+- [x] Web: sign in / create account / forgot password / first-admin setup, Users admin page, account settings, sign out
+- [x] App 1.3.0: sign in / create account / forgot password / admin setup, QR sign-in kept, sign out, change password; local files kept and detached from the old server data on sign-in
+- [x] Tests: 48 server (incl. 9 account tests) on the Hostinger test DB, 108 mobile, 15 web; API flow checked end to end on a local server; migration rehearsed on a populated copy of the old schema
+- [x] Deployed 2026-12-13; app 1.3.0 published
+- [ ] Not yet clicked through in a browser or on the phone
+- [ ] Email for reset codes: no mailbox exists for shmtech.in yet (`SMTP_*` env vars)

@@ -63,3 +63,11 @@ These tests run automatically:
 - Web CSRF without the custom header or with a wrong Origin → 403.
 - Encrypted file on disk ≠ plaintext.
 - Tampered ciphertext → download fails, and no plaintext is leaked.
+
+## Accounts (from 2026-12-13)
+- Passwords: scrypt (N=32768, r=8, p=1, 16-byte salt), never logged or stored elsewhere; rule 8–128 chars with letters and a number.
+- Sign-in: identical error for unknown email and wrong password, with equalised timing; account state (pending/rejected/disabled) is revealed only after a correct password. 10 wrong passwords lock the account for 15 minutes; IP rate limits on setup, register, login and reset.
+- Registration and "forgot password" always answer the same way, so emails can't be enumerated.
+- Reset codes: 6 digits from a CSPRNG, only the hash is stored, 10 minutes, single use, 5 attempts, max 3 per hour; a reset or password change signs the account out on other devices.
+- Admin approval gates every account. Disabling an account revokes all its sessions on the next request. The last administrator can't be disabled or demoted. Admins manage accounts but have no route to other users' documents (every document query is scoped to the caller's own workspace).
+- Recovery when every admin is locked out: `npm run recovery:admin-password -- <email>` with database access.
