@@ -1,0 +1,127 @@
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import React from 'react';
+import { Icon, type IconName } from '../components/Icon';
+import { CameraScreen } from '../screens/CameraScreen';
+import { AddDeviceScreen, CloudDevicesScreen } from '../screens/CloudDevicesScreen';
+import { ConnectScreen } from '../screens/ConnectScreen';
+import { CropScreen } from '../screens/CropScreen';
+import { DocumentDetailScreen } from '../screens/DocumentDetailScreen';
+import { DocumentsScreen } from '../screens/DocumentsScreen';
+import { EnhanceScreen } from '../screens/EnhanceScreen';
+import { ExportScreen } from '../screens/ExportScreen';
+import { ExportSuccessScreen } from '../screens/ExportSuccessScreen';
+import { HomeScreen } from '../screens/HomeScreen';
+import { ImportReviewScreen } from '../screens/ImportReviewScreen';
+import { PagesScreen } from '../screens/PagesScreen';
+import { PdfPreviewScreen } from '../screens/PdfPreviewScreen';
+import { SettingsScreen } from '../screens/SettingsScreen';
+import { fonts, immersive, paper } from '../theme';
+import type { RootStackParamList, TabParamList } from './types';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tab = createBottomTabNavigator<TabParamList>();
+
+const theme: Theme = {
+  ...DefaultTheme,
+  colors: {
+    ...DefaultTheme.colors,
+    primary: paper.accent,
+    background: paper.canvas,
+    card: paper.surface,
+    text: paper.textPrimary,
+    border: paper.border,
+    notification: paper.accent,
+  },
+};
+
+const TAB_ICON: Record<keyof TabParamList, IconName> = {
+  Home: 'scan',
+  Documents: 'pages',
+  Settings: 'settings',
+};
+
+/** Stable icon renderers (not defined during render). */
+const tabIcon = (name: keyof TabParamList) => TAB_ICON_RENDERERS[name];
+const TAB_ICON_RENDERERS = Object.fromEntries(
+  (Object.keys(TAB_ICON) as (keyof TabParamList)[]).map(name => [
+    name,
+    ({ color }: { color: string }) => <Icon name={TAB_ICON[name]} color={color} />,
+  ]),
+) as Record<keyof TabParamList, (p: { color: string }) => React.ReactNode>;
+
+function Tabs() {
+  return (
+    <Tab.Navigator
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarActiveTintColor: paper.accent,
+        tabBarInactiveTintColor: paper.textSecondary,
+        tabBarStyle: {
+          backgroundColor: paper.surface,
+          borderTopColor: paper.border,
+          height: 64,
+        },
+        tabBarLabelStyle: { fontFamily: fonts.medium, fontSize: 12 },
+        tabBarIcon: tabIcon(route.name),
+        sceneStyle: { backgroundColor: paper.canvas },
+      })}
+    >
+      <Tab.Screen name="Home" component={HomeScreen} />
+      <Tab.Screen name="Documents" component={DocumentsScreen} />
+      <Tab.Screen name="Settings" component={SettingsScreen} />
+    </Tab.Navigator>
+  );
+}
+
+/** Tabs for browsing; full-screen stacks for the scanner flow (DESIGN_SPEC v2 §7.1). */
+export function RootNavigator() {
+  return (
+    <NavigationContainer theme={theme}>
+      <Stack.Navigator
+        initialRouteName="Tabs"
+        screenOptions={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          animationDuration: 280,
+          contentStyle: { backgroundColor: paper.canvas },
+        }}
+      >
+        <Stack.Screen name="Tabs" component={Tabs} />
+        <Stack.Screen
+          name="Camera"
+          component={CameraScreen}
+          options={{ animation: 'fade', contentStyle: { backgroundColor: immersive.bg } }}
+        />
+        <Stack.Screen name="ImportReview" component={ImportReviewScreen} />
+        <Stack.Screen
+          name="Crop"
+          component={CropScreen}
+          options={{ animation: 'fade', contentStyle: { backgroundColor: immersive.bg } }}
+        />
+        <Stack.Screen name="Enhance" component={EnhanceScreen} />
+        <Stack.Screen name="Pages" component={PagesScreen} />
+        <Stack.Screen name="PdfPreview" component={PdfPreviewScreen} />
+        <Stack.Screen
+          name="Export"
+          component={ExportScreen}
+          options={{ animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen
+          name="ExportSuccess"
+          component={ExportSuccessScreen}
+          options={{ animation: 'fade', gestureEnabled: false }}
+        />
+        <Stack.Screen name="DocumentDetail" component={DocumentDetailScreen} />
+        <Stack.Screen
+          name="Connect"
+          component={ConnectScreen}
+          options={{ animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen name="CloudDevices" component={CloudDevicesScreen} />
+        <Stack.Screen name="AddDevice" component={AddDeviceScreen} />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
