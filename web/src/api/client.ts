@@ -1,4 +1,5 @@
-import type { Device, Doc, PairingSession, Version, Workspace } from './types';
+import { SESSION_LOST_CODES } from '../lib/account';
+import type { AdminUser, AuthStatus, Device, Doc, PairingSession, SignInResponse, User, UserRole, UserStatus, Version, Workspace } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -12,6 +13,15 @@ export class ApiError extends Error {
 }
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** Codes that mean the session behind the cookie is gone (signed out, removed, or account disabled). */
+const SESSION_LOST = new Set<string>(SESSION_LOST_CODES);
+let sessionLostHandler: ((code: string) => void) | null = null;
+
+/** Registers the single listener told when an authenticated request returns 401 with a session-lost code. */
+export function onSessionLost(fn: ((code: string) => void) | null) {
+  sessionLostHandler = fn;
+}
 
 /**
  * Same-origin JSON client. Auth is the HttpOnly device cookie (never readable from JS).
@@ -41,6 +51,10 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   const data = text ? safeJson(text) : {};
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string } }).error ?? {};
+    // /auth/* answers 401 for wrong credentials or setup key; only signed-in calls mean the session ended.
+    if (res.status === 401 && err.code && SESSION_LOST.has(err.code) && !path.startsWith('/auth/')) {
+      sessionLostHandler?.(err.code);
+    }
     throw new ApiError(res.status, err.code ?? 'HTTP_' + res.status, err.message ?? 'Something went wrong', err as Record<string, unknown>);
   }
   return data as T;
@@ -55,9 +69,33 @@ function safeJson(t: string): unknown {
 }
 
 export const Api = {
-  bootstrapStatus: () => api<{ bootstrapped: boolean }>('/bootstrap/status'),
-  bootstrap: (setupKey: string, deviceName: string) =>
-    api<{ workspace: Workspace }>('/bootstrap', { method: 'POST', json: { setupKey, deviceName, platform: 'web' } }),
+  // ---- accounts ----
+  authStatus: () => api<AuthStatus>('/auth/status'),
+  setup: (b: { setupKey: string; name: string; email: string; password: string; deviceName: string }) =>
+    api<SignInResponse>('/auth/setup', { method: 'POST', json: { ...b, platform: 'web' } }),
+  register: (b: { name: string; email: string; password: string }) =>
+    api<{ status: 'pending'; message: string }>('/auth/register', { method: 'POST', json: b }),
+  login: (b: { email: string; password: string; deviceName: string }) =>
+    api<SignInResponse>('/auth/login', { method: 'POST', json: { ...b, platform: 'web' } }),
+  logout: () => api<void>('/auth/logout', { method: 'POST' }),
+  forgot: (email: string) => api<{ message: string }>('/auth/forgot', { method: 'POST', json: { email } }),
+  reset: (b: { email: string; code: string; password: string }) => api<{ message: string }>('/auth/reset', { method: 'POST', json: b }),
+  me: () => api<{ user: User; workspace: Workspace }>('/me'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    api<void>('/me/password', { method: 'POST', json: { currentPassword, newPassword } }),
+
+  // ---- administration ----
+  adminUsers: (status?: UserStatus) => api<AdminUser[]>(`/admin/users${status ? `?status=${status}` : ''}`),
+  approveUser: (id: string, storageQuota?: number) =>
+    api<User>(`/admin/users/${id}/approve`, { method: 'POST', json: storageQuota ? { storageQuota } : {} }),
+  rejectUser: (id: string) => api<User>(`/admin/users/${id}/reject`, { method: 'POST' }),
+  disableUser: (id: string) => api<User>(`/admin/users/${id}/disable`, { method: 'POST' }),
+  enableUser: (id: string) => api<User>(`/admin/users/${id}/enable`, { method: 'POST' }),
+  updateUser: (id: string, b: { storageQuota?: number; role?: UserRole }) => api<User>(`/admin/users/${id}`, { method: 'PATCH', json: b }),
+  resetUserPassword: (id: string) => api<{ temporaryPassword: string }>(`/admin/users/${id}/reset-password`, { method: 'POST' }),
+  deleteUser: (id: string) => api<void>(`/admin/users/${id}`, { method: 'DELETE' }),
+
+  // ---- pairing & workspace ----
   exchange: (shortCode: string, deviceName: string) =>
     api<{ workspace: Workspace }>('/pairing/exchange', { method: 'POST', json: { shortCode, deviceName, platform: 'web' } }),
   workspace: () => api<Workspace>('/workspace'),

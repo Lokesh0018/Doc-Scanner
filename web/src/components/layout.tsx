@@ -1,11 +1,13 @@
 import QRCode from 'qrcode';
-import { CheckCircle2, Smartphone, CloudOff, FileText, Home, Library, Loader2, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, X, AlertTriangle } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CheckCircle2, Smartphone, CloudOff, FileText, Home, Library, Loader2, LogOut, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, Users, X, AlertTriangle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import logo from '../assets/logo-mark.png';
+import { Api } from '../api/client';
+import { USERS_CHANGED_EVENT, initials } from '../lib/account';
 import { formatBytes } from '../lib/format';
 import { ACCEPT_ATTR, type UploadItem } from '../lib/upload';
-import { useSession, useUploads } from '../state/app';
+import { useSession, useSignOut, useUploads, useUser } from '../state/app';
 import { Button, Dialog, IconButton, ProgressBar } from './ui';
 
 const NAV = [
@@ -95,6 +97,9 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { session } = useSession();
   const { online, items } = useUploads();
   const ws = session.state === 'paired' ? session.workspace : null;
+  const user = useUser();
+  const pendingUsers = usePendingCount(user?.role === 'admin');
+  const signOut = useSignOutFlow();
   const [appOpen, setAppOpen] = useState(false);
   const pending = items.filter(i => ['queued', 'hashing', 'uploading', 'verifying', 'waiting'].includes(i.status)).length;
   const link = ({ isActive }: { isActive: boolean }) =>
@@ -131,6 +136,17 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
               <Icon className="size-[18px]" strokeWidth={1.75} aria-hidden /> {label}
             </NavLink>
           ))}
+          {user?.role === 'admin' ? (
+            <NavLink to="/users" className={link} onClick={onClose}>
+              <Users className="size-[18px]" strokeWidth={1.75} aria-hidden /> Users
+              {pendingUsers ? (
+                <span className="ml-auto min-w-5 rounded-full bg-blue-bright px-1.5 text-center text-xs leading-5 font-semibold text-white tabular">
+                  {pendingUsers}
+                  <span className="sr-only"> pending {pendingUsers === 1 ? 'request' : 'requests'}</span>
+                </span>
+              ) : null}
+            </NavLink>
+          ) : null}
         </nav>
         <button
           type="button"
@@ -167,11 +183,71 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
               </>
             )}
           </div>
+          {user ? (
+            <div className="-mx-2 flex items-center gap-2.5 border-t border-white/10 px-2 pt-3">
+              <div aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-side-active text-xs font-semibold text-white">
+                {initials(user.name)}
+              </div>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="truncate text-[13px] font-medium text-white">{user.name}</div>
+                <div className="truncate text-xs text-side-muted" title={user.email}>
+                  {user.email}
+                </div>
+              </div>
+              <IconButton label="Sign out" onClick={signOut.request} className="shrink-0 text-side-text hover:bg-white/10 hover:text-white">
+                <LogOut className="size-4" />
+              </IconButton>
+            </div>
+          ) : null}
         </div>
       </aside>
+      {signOut.dialog}
       <AppDownloadDialog open={appOpen} onClose={() => setAppOpen(false)} />
     </>
   );
+}
+
+/** Admins only: number of pending account requests. Refreshes on focus, after admin changes, and at most once a minute. */
+function usePendingCount(enabled: boolean): number {
+  const [count, setCount] = useState(0);
+  const load = useCallback(() => {
+    if (!enabled || document.visibilityState === 'hidden') return;
+    Api.adminUsers('pending')
+      .then(rows => setCount(rows.length))
+      .catch(() => {});
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled) {
+      setCount(0);
+      return;
+    }
+    load();
+    const onVisible = () => document.visibilityState === 'visible' && load();
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener(USERS_CHANGED_EVENT, load);
+    const timer = setInterval(load, 60_000);
+    return () => {
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener(USERS_CHANGED_EVENT, load);
+      clearInterval(timer);
+    };
+  }, [enabled, load]);
+  return count;
+}
+
+/** Sign-out with a confirmation only when uploads would be cancelled. Render `dialog` somewhere in the tree. */
+export function useSignOutFlow() {
+  const { signOut, busy, uploading } = useSignOut();
+  const [confirming, setConfirming] = useState(false);
+  const request = () => (uploading ? setConfirming(true) : void signOut());
+  const dialog = (
+    <Dialog open={confirming} title="Sign out now?" confirmLabel="Sign out" destructive busy={busy} onConfirm={() => void signOut()} onClose={() => setConfirming(false)}>
+      Files still uploading from this browser will be cancelled. Files that finished uploading are safe.
+    </Dialog>
+  );
+  return { request, dialog, busy };
 }
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
@@ -292,7 +368,7 @@ function AppDownloadDialog({ open, onClose }: { open: boolean; onClose: () => vo
           {release ? `My Doc Scanner ${release.versionName} · ${formatBytes(release.byteSize)} · Android 7.0 or newer` : failed ? 'Couldn’t load the version details.' : ' '}
         </p>
         <p className="text-left text-xs text-ink-2">
-          Android may ask you to allow installs from your browser and show a Play Protect notice, because the app isn’t from the Play Store. After installing, connect it from <b className="font-medium text-ink-2">Devices → Add a device</b>. Later updates install from inside the app.
+          Android may ask you to allow installs from your browser and show a Play Protect notice, because the app isn’t from the Play Store. After installing, sign in with the same email and password, or scan a code from <b className="font-medium text-ink-2">Devices → Add a device</b>. Later updates install from inside the app.
         </p>
       </div>
     </Dialog>

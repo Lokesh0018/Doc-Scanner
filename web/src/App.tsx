@@ -5,6 +5,7 @@ import { Connect } from './pages/Connect';
 import { DevicesPage, SettingsPage } from './pages/Devices';
 import { DocumentPage } from './pages/DocumentView';
 import { DeletedPage, HomePage, LibraryPage } from './pages/Library';
+import { UsersPage } from './pages/Users';
 import { SessionProvider, ToastProvider, UploadsProvider, useSession } from './state/app';
 
 const router = createBrowserRouter([
@@ -18,6 +19,7 @@ const router = createBrowserRouter([
       { path: 'documents/:id', element: <DocumentPage /> },
       { path: 'devices', element: <DevicesPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'users', element: <UsersPage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },
@@ -41,8 +43,8 @@ function Gate() {
       </div>
     );
   }
-  if (session.state === 'unpaired' || session.state === 'revoked') {
-    return <Connect bootstrapped={session.state === 'revoked' ? true : session.bootstrapped} revoked={session.state === 'revoked'} />;
+  if (session.state === 'signedOut') {
+    return <Connect auth={session.auth} notice={session.notice} />;
   }
   return (
     <UploadsProvider>

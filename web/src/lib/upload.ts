@@ -164,6 +164,14 @@ export class UploadQueue {
     }
   }
 
+  /** Drops every item, including the copies kept in IndexedDB (used on sign-out). */
+  async clearAll() {
+    const keys = [...this.items.keys()];
+    this.items.clear();
+    this.emit();
+    await Promise.all(keys.map(k => idbDelete(k)));
+  }
+
   retry(key: string) {
     const it = this.items.get(key);
     if (it && it.status === 'failed') {

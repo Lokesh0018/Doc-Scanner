@@ -1,10 +1,12 @@
-import { CheckCircle2, Laptop, Plus, ShieldCheck, Smartphone } from 'lucide-react';
+import { CheckCircle2, Laptop, LogOut, Plus, ShieldCheck, Smartphone } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Api, errorText } from '../api/client';
 import type { Device, PairingSession } from '../api/types';
-import { PageHeader } from '../components/layout';
+import { PasswordField } from '../components/forms';
+import { PageHeader, useSignOutFlow } from '../components/layout';
 import { Banner, Button, Dialog, Spinner } from '../components/ui';
+import { PASSWORD_HINT, passwordProblem } from '../lib/account';
 import { formatBytes, relativeTime } from '../lib/format';
 import { useSession, useToast } from '../state/app';
 
@@ -112,7 +114,7 @@ export function DevicesPage() {
         onConfirm={doRevoke}
         onClose={() => setRevoke(null)}>
         {revoke?.isCurrent
-          ? 'This browser will lose access right away. You can pair it again later with a code from another device.'
+          ? 'This browser will be signed out right away. You can sign in again any time.'
           : 'It will lose access to your documents immediately.'}
       </Dialog>
     </>
@@ -216,6 +218,8 @@ export function SettingsPage() {
   const { session, refresh } = useSession();
   const toast = useToast();
   const ws = session.state === 'paired' ? session.workspace : null;
+  const user = session.state === 'paired' ? session.user : null;
+  const signOut = useSignOutFlow();
   const [name, setName] = useState(ws?.name ?? '');
   const [saving, setSaving] = useState(false);
   const save = async () => {
@@ -236,6 +240,28 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <div className="max-w-2xl space-y-8 px-6 py-6 lg:px-8">
+        {user ? (
+          <section className="space-y-3" aria-labelledby="account-h">
+            <h2 id="account-h" className="text-xs font-semibold tracking-wider text-ink-2 uppercase">Account</h2>
+            <div className="divide-y divide-line rounded-lg border border-line bg-surface">
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 p-4 text-sm">
+                <dt className="text-ink-2">Name</dt>
+                <dd className="min-w-0 truncate font-medium">{user.name}</dd>
+                <dt className="text-ink-2">Email</dt>
+                <dd className="min-w-0 truncate">{user.email}</dd>
+                <dt className="text-ink-2">Role</dt>
+                <dd>{user.role === 'admin' ? 'Administrator' : 'User'}</dd>
+              </dl>
+              <ChangePassword />
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <p className="text-sm text-ink-2">Sign out of this browser. Your other devices stay signed in.</p>
+                <Button variant="secondary" icon={<LogOut className="size-4" aria-hidden />} loading={signOut.busy} onClick={signOut.request}>
+                  Sign out
+                </Button>
+              </div>
+            </div>
+          </section>
+        ) : null}
         <section className="space-y-3">
           <h2 className="text-xs font-semibold tracking-wider text-ink-2 uppercase">Workspace</h2>
           <div className="flex gap-2">
@@ -259,12 +285,109 @@ export function SettingsPage() {
         <section className="space-y-3">
           <h2 className="text-xs font-semibold tracking-wider text-ink-2 uppercase">Privacy</h2>
           <div className="space-y-2 rounded-lg border border-line bg-surface p-4 text-sm text-ink-2">
-            <p>Your documents are stored on your own server and encrypted on disk. There is no account, no tracking and no text recognition.</p>
-            <p>To sign this browser out, remove it under <b className="font-medium text-ink">Devices</b>.</p>
+            <p>Your documents are stored on your own server and encrypted on disk. Only you can open them; administrators manage accounts but can’t see your files. There is no tracking and no text recognition.</p>
+            <p>To sign out another phone or browser, remove it under <b className="font-medium text-ink">Devices</b>.</p>
           </div>
         </section>
         <p className="text-xs text-ink-2">My Doc Scanner web 0.1.0 · SHM Technologies</p>
       </div>
+      {signOut.dialog}
     </>
+  );
+}
+
+/** Current + new password. The server signs out every other device on success. */
+function ChangePassword() {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  const problems = {
+    current: !current ? 'Enter your current password.' : null,
+    next: passwordProblem(next) ?? (next && next === current ? 'Choose a password different from the current one.' : null),
+    confirm: confirm !== next ? 'Passwords don’t match.' : null,
+  };
+  const show = (k: keyof typeof problems) => (tried ? problems[k] : null);
+
+  const reset = () => {
+    setCurrent('');
+    setNext('');
+    setConfirm('');
+    setTried(false);
+    setError(null);
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (Object.values(problems).some(Boolean)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await Api.changePassword(current, next);
+      reset();
+      setOpen(false);
+      setDone(true);
+      toast({ message: 'Password changed' });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium">Password</div>
+            <p className="text-sm text-ink-2">Changing it signs you out on your other devices.</p>
+          </div>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setDone(false);
+              setOpen(true);
+            }}>
+            Change password
+          </Button>
+        </div>
+        {done ? (
+          <Banner tone="success">Password changed. Your other phones and browsers were signed out; sign in on them with the new password.</Banner>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="space-y-4 p-4">
+      <div className="text-sm font-medium">Change password</div>
+      <PasswordField label="Current password" autoComplete="current-password" autoFocus value={current} onChange={e => setCurrent(e.target.value)} error={show('current')} />
+      <PasswordField label="New password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} error={show('next')} hint={PASSWORD_HINT} />
+      <PasswordField label="Confirm new password" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} error={show('confirm')} />
+      {error ? <Banner tone="danger">{error}</Banner> : null}
+      <p className="text-xs text-ink-2">Your other phones and browsers will be signed out. This browser stays signed in.</p>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            reset();
+            setOpen(false);
+          }}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={busy}>
+          Change password
+        </Button>
+      </div>
+    </form>
   );
 }

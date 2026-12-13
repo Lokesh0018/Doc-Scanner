@@ -123,6 +123,8 @@ export function Dialog({
   busy,
   onConfirm,
   onClose,
+  hideCancel,
+  confirmDisabled,
 }: {
   open: boolean;
   title: string;
@@ -132,24 +134,52 @@ export function Dialog({
   busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
+  /** For information-only dialogs where the confirm button is the only way out besides Esc/close. */
+  hideCancel?: boolean;
+  confirmDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Latest onClose without re-running the focus effect on every render (that would steal focus from inputs).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    ref.current?.querySelector<HTMLButtonElement>('button[data-autofocus]')?.focus();
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const previous = document.activeElement as HTMLElement | null;
+    const root = ref.current;
+    (root?.querySelector<HTMLElement>('[data-dialog-focus]') ?? root?.querySelector<HTMLButtonElement>('button[data-autofocus]'))?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeRef.current();
+      } else if (e.key === 'Tab' && root) {
+        // Keep keyboard focus inside the dialog.
+        const items = [...root.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')];
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', key);
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [open]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-navy/50 p-6" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-navy/50 p-4 sm:p-6" onMouseDown={onClose}>
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby="dlg-title"
-        className="w-full max-w-md rounded-xl bg-surface p-6 shadow-e3"
+        className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-xl bg-surface p-6 shadow-e3"
         onMouseDown={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-4">
           <h2 id="dlg-title" className="text-lg font-semibold tracking-tight">
@@ -161,10 +191,12 @@ export function Dialog({
         </div>
         <div className="mt-2 text-sm text-ink-2">{children}</div>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button data-autofocus variant={destructive ? 'danger' : 'primary'} loading={busy} onClick={onConfirm}>
+          {hideCancel ? null : (
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          )}
+          <Button data-autofocus variant={destructive ? 'danger' : 'primary'} loading={busy} disabled={confirmDisabled} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

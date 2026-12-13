@@ -51,6 +51,10 @@
   body { @apply bg-canvas text-ink font-sans; font-size: 15px; line-height: 22px; }
   :focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
   .tabular { font-variant-numeric: tabular-nums; }
+  button:not(:disabled), [role='button']:not([aria-disabled='true']), a[href], summary { cursor: pointer; }
+  @keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
+  /* Opacity only: nothing shifts position while a view appears. */
+  .view-in { animation: view-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   }

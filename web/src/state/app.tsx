@@ -1,20 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Api, ApiError } from '../api/client';
-import type { Workspace } from '../api/types';
+import { Api, ApiError, onSessionLost } from '../api/client';
+import type { AuthStatus, User, Workspace } from '../api/types';
+import { sessionLostText } from '../lib/account';
 import { UploadQueue, type UploadItem } from '../lib/upload';
 
 // ---------- session ----------
 
+export type SignedOutNotice = { tone: 'info' | 'warning' | 'success'; text: string };
+
 type Session =
   | { state: 'loading' }
-  | { state: 'unpaired'; bootstrapped: boolean }
-  | { state: 'paired'; workspace: Workspace }
-  | { state: 'revoked' }
+  | { state: 'signedOut'; auth: AuthStatus; notice?: SignedOutNotice }
+  | { state: 'paired'; user: User; workspace: Workspace }
   | { state: 'error'; message: string };
 
 type SessionCtx = {
   session: Session;
+  /** Re-reads /api/me (after sign-in, or to refresh the user and workspace). */
   refresh: () => Promise<void>;
+  /** Shows the signed-out screens, optionally with a short explanation. */
+  signedOut: (notice?: SignedOutNotice) => Promise<void>;
   /** Bumped whenever documents change locally (upload committed, rename, delete) so lists reload. */
   version: number;
   bump: () => void;
@@ -23,39 +28,93 @@ type SessionCtx = {
 const SessionContext = createContext<SessionCtx | null>(null);
 export const useSession = () => useContext(SessionContext)!;
 
+/** The signed-in user (only valid inside the signed-in app). */
+export function useUser(): User | null {
+  const { session } = useSession();
+  return session.state === 'paired' ? session.user : null;
+}
+
+const FALLBACK_AUTH: AuthStatus = { hasAdmin: true, passwordResetByEmail: false };
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>({ state: 'loading' });
   const [version, setVersion] = useState(0);
+  const stateRef = useRef(session.state);
+  stateRef.current = session.state;
+
+  const signedOut = useCallback(async (notice?: SignedOutNotice) => {
+    try {
+      const auth = await Api.authStatus();
+      setSession({ state: 'signedOut', auth, notice });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        setSession({ state: 'error', message: e.message });
+      } else {
+        setSession({ state: 'signedOut', auth: FALLBACK_AUTH, notice });
+      }
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const workspace = await Api.workspace();
-      setSession({ state: 'paired', workspace });
+      const { user, workspace } = await Api.me();
+      setSession({ state: 'paired', user, workspace });
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'DEVICE_REVOKED') {
-        setSession({ state: 'revoked' });
-      } else if (e instanceof ApiError && e.status === 401) {
-        const { bootstrapped } = await Api.bootstrapStatus().catch(() => ({ bootstrapped: true }));
-        setSession({ state: 'unpaired', bootstrapped });
+      if (e instanceof ApiError && e.status === 401) {
+        // No cookie yet is the normal first visit (UNAUTHENTICATED): no notice then.
+        const text = e.code === 'UNAUTHENTICATED' ? null : sessionLostText(e.code);
+        await signedOut(text ? { tone: 'warning', text } : undefined);
       } else {
         setSession({ state: 'error', message: e instanceof ApiError ? e.message : 'Can’t reach the server.' });
       }
     }
-  }, []);
+  }, [signedOut]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
+  // Any signed-in request that comes back 401 (removed, disabled, expired) drops to the sign-in screen.
+  useEffect(() => {
+    onSessionLost(code => {
+      if (stateRef.current !== 'paired') return;
+      stateRef.current = 'loading';
+      const text = sessionLostText(code);
+      void signedOut(text ? { tone: 'warning', text } : undefined);
+    });
+    return () => onSessionLost(null);
+  }, [signedOut]);
+
   const bump = useCallback(() => {
     setVersion(v => v + 1);
     Api.workspace()
-      .then(workspace => setSession(s => (s.state === 'paired' ? { state: 'paired', workspace } : s)))
+      .then(workspace => setSession(s => (s.state === 'paired' ? { ...s, workspace } : s)))
       .catch(() => {});
   }, []);
 
-  const value = useMemo(() => ({ session, refresh, version, bump }), [session, refresh, version, bump]);
+  const value = useMemo(() => ({ session, refresh, signedOut, version, bump }), [session, refresh, signedOut, version, bump]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+/**
+ * Signs this browser out: cancels queued uploads (so a later sign-in on this browser can't
+ * upload them into someone else's workspace), ends the server session and shows the sign-in screen.
+ */
+export function useSignOut() {
+  const { signedOut } = useSession();
+  const { queue } = useUploads();
+  const [busy, setBusy] = useState(false);
+  const signOut = useCallback(async () => {
+    setBusy(true);
+    try {
+      await queue.clearAll();
+      await Api.logout().catch(() => {}); // already signed out server-side is fine
+      await signedOut({ tone: 'success', text: 'You’re signed out.' });
+    } finally {
+      setBusy(false);
+    }
+  }, [queue, signedOut]);
+  return { signOut, busy, uploading: queue.busy };
 }
 
 // ---------- uploads ----------
