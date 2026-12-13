@@ -2,6 +2,7 @@ import type { LibraryDoc } from '../src/domain/library';
 import { filterByScope, parseLibrary, serializeLibrary } from '../src/domain/library';
 import {
   backoffMs,
+  detachFromCloud,
   enqueue,
   mergeRemote,
   normalizeServerUrl,
@@ -245,5 +246,50 @@ describe('library v2 persistence', () => {
     expect(back).toHaveLength(3);
     expect(filterByScope(back, 'phone').map(d => d.id)).toEqual(['a', 'p']);
     expect(filterByScope(back, 'cloud').map(d => d.id)).toEqual(['a', 'c']);
+  });
+});
+
+describe('detachFromCloud', () => {
+  it('keeps every local file as a local-only document and strips cloud metadata', () => {
+    const docs: LibraryDoc[] = [
+      local('a', { remoteVersionId: 'v1' }),
+      local('b', { sync: 'error', syncError: 'Upload failed' }),
+      local('c', { sync: 'local', remoteId: undefined, remoteRevision: undefined }),
+      local('d', { sync: 'pending' }),
+    ];
+    const out = detachFromCloud(docs);
+    expect(out.map(d => d.id)).toEqual(['a', 'b', 'c', 'd']);
+    for (const d of out) {
+      expect(d.sync).toBe('local');
+      expect(d.remoteId).toBeUndefined();
+      expect(d.remoteRevision).toBeUndefined();
+      expect(d.remoteVersionId).toBeUndefined();
+      expect(d.syncError).toBeUndefined();
+      expect(d.fileUri).toBe(`file:///lib/${d.id}.pdf`);
+    }
+    // Content facts survive (the sha is recomputed on the next upload of a local doc).
+    expect(out[0]!.title).toBe('Doc a');
+    expect(out[0]!.byteSize).toBe(100);
+  });
+
+  it('drops cloud-only entries that have no local file', () => {
+    const out = detachFromCloud([
+      local('a'),
+      local('cloudOnly', { fileUri: undefined, sync: 'cloud' }),
+    ]);
+    expect(out.map(d => d.id)).toEqual(['a']);
+  });
+
+  it('does not mutate its input and handles an empty library', () => {
+    const docs = [local('a')];
+    detachFromCloud(docs);
+    expect(docs[0]!.remoteId).toBe('r-a');
+    expect(docs[0]!.sync).toBe('synced');
+    expect(detachFromCloud([])).toEqual([]);
+  });
+
+  it('makes detached documents count as only-on-this-phone (eligible for Upload all)', () => {
+    const out = detachFromCloud([local('a'), local('b', { sync: 'local', remoteId: undefined })]);
+    expect(out.filter(d => d.fileUri && !d.remoteId && d.sync === 'local')).toHaveLength(2);
   });
 });

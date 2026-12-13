@@ -27,7 +27,9 @@ export type RootStackParamList = {
     folder: 'saved' | 'cancelled' | 'none';
   };
   DocumentDetail: { id: string };
+  /** Sign in / create account / reset password / pair (route name kept for compatibility). */
   Connect: undefined;
+  ChangePassword: undefined;
   CloudDevices: undefined;
   AddDevice: undefined;
 };

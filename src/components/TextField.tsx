@@ -7,9 +7,11 @@ type Props = Omit<TextInputProps, 'style'> & {
   label: string;
   error?: string;
   suffix?: string;
+  /** Trailing control inside the field, e.g. a show/hide password toggle. */
+  accessory?: React.ReactNode;
 };
 
-export function TextField({ label, error, suffix, ...input }: Props) {
+export function TextField({ label, error, suffix, accessory, ...input }: Props) {
   const [focused, setFocused] = useState(false);
   const borderColor = error ? paper.danger : focused ? paper.accent : paper.borderStrong;
   return (
@@ -41,6 +43,7 @@ export function TextField({ label, error, suffix, ...input }: Props) {
             {suffix}
           </Text>
         ) : null}
+        {accessory}
       </View>
       {error ? (
         <Text variant="caption" color={paper.danger} accessibilityLiveRegion="polite">

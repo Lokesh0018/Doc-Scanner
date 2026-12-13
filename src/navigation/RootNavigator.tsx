@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { CameraScreen } from '../screens/CameraScreen';
+import { ChangePasswordScreen } from '../screens/ChangePasswordScreen';
 import { AddDeviceScreen, CloudDevicesScreen } from '../screens/CloudDevicesScreen';
 import { ConnectScreen } from '../screens/ConnectScreen';
 import { CropScreen } from '../screens/CropScreen';
@@ -119,6 +120,7 @@ export function RootNavigator() {
           component={ConnectScreen}
           options={{ animation: 'slide_from_bottom' }}
         />
+        <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
         <Stack.Screen name="CloudDevices" component={CloudDevicesScreen} />
         <Stack.Screen name="AddDevice" component={AddDeviceScreen} />
       </Stack.Navigator>

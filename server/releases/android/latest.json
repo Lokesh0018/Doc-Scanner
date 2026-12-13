@@ -1,7 +1,7 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2.1",
-  "file": "SHM-My-Doc-Scanner-1.2.1.apk",
-  "notes": "Maintenance release: no new features. Confirms in-app updates work.",
-  "publishedAt": "2026-12-13T06:11:17.913Z"
+  "versionCode": 5,
+  "versionName": "1.3.0",
+  "file": "SHM-My-Doc-Scanner-1.3.0.apk",
+  "notes": "Sign in with your email and password. New accounts are approved by your administrator.",
+  "publishedAt": "2026-12-13T06:52:11.539Z"
 }

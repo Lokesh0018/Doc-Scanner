@@ -66,9 +66,33 @@ export class CloudClient {
     return data as T;
   }
 
-  bootstrapStatus = () => this.json<{ bootstrapped: boolean }>('GET', '/bootstrap/status');
-  bootstrap = (setupKey: string, deviceName: string) =>
-    this.json<PairResult>('POST', '/bootstrap', { setupKey, deviceName, platform: 'android' });
+  // ---------- accounts (API_DOCUMENTATION.md → Accounts) ----------
+  authStatus = () => this.json<AuthStatus>('GET', '/auth/status');
+  /** Creates the first administrator with the server's one-time setup key. */
+  setup = (
+    a: { setupKey: string; name: string; email: string; password: string },
+    deviceName: string,
+  ) => this.json<SignInResult>('POST', '/auth/setup', { ...a, deviceName, platform: 'android' });
+  register = (a: { name: string; email: string; password: string }) =>
+    this.json<{ status: 'pending'; message?: string }>('POST', '/auth/register', a);
+  login = (email: string, password: string, deviceName: string) =>
+    this.json<SignInResult>('POST', '/auth/login', {
+      email,
+      password,
+      deviceName,
+      platform: 'android',
+    });
+  /** Ends this device session on the server. */
+  logout = () => this.json<void>('POST', '/auth/logout');
+  forgot = (email: string) => this.json<unknown>('POST', '/auth/forgot', { email });
+  reset = (email: string, code: string, password: string) =>
+    this.json<unknown>('POST', '/auth/reset', { email, code, password });
+  me = () => this.json<{ user: User; workspace: Workspace }>('GET', '/me');
+  /** Signs out every other device of this account. */
+  changePassword = (currentPassword: string, newPassword: string) =>
+    this.json<void>('POST', '/me/password', { currentPassword, newPassword });
+
+  // ---------- pairing ----------
   exchangeQr = (sessionId: string, secret: string, deviceName: string) =>
     this.json<PairResult>('POST', '/pairing/exchange', {
       sessionId,
@@ -139,6 +163,16 @@ export type PairResult = {
   device: { id: string; name: string };
   workspace: Workspace;
 };
+export type User = {
+  id: string;
+  email: string;
+  name: string;
+  role: 'user' | 'admin';
+  status: 'pending' | 'approved' | 'rejected' | 'disabled';
+};
+/** Sign-in response for `platform: "android"` (always carries the device token). */
+export type SignInResult = PairResult & { user: User };
+export type AuthStatus = { hasAdmin: boolean; passwordResetByEmail: boolean };
 export type Workspace = {
   id: string;
   name: string;

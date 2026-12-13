@@ -8,9 +8,11 @@ import React, {
   useState,
 } from 'react';
 import { AppState } from 'react-native';
+import type { AccountUser } from '../domain/account';
 import type { LibraryDoc } from '../domain/library';
 import {
   backoffMs,
+  detachFromCloud,
   enqueue,
   mergeRemote,
   uuidv7,
@@ -28,7 +30,9 @@ import {
   secure,
   sha256File,
   uploadChunk,
+  type AuthStatus,
   type PairResult,
+  type User,
 } from '../services/cloud';
 import { renderPdfPage } from '../services/pdf';
 import { deleteLibraryFile, readState, writeState } from '../services/platform';
@@ -44,7 +48,25 @@ export type Connection = {
   deviceId: string;
   deviceName: string;
   workspaceName: string;
+  /** Signed-in account; absent in state saved by app versions before accounts. */
+  user?: AccountUser;
 };
+
+/** How to sign in: email + password, first-admin setup, or pairing (QR / short code). */
+export type SignIn =
+  | { email: string; password: string }
+  | { setupKey: string; name: string; email: string; password: string }
+  | { sessionId: string; secret: string }
+  | { shortCode: string };
+
+const SIGNED_OUT = 'You were signed out. Sign in again.';
+
+/** Session ended by the server: revoked device, disabled account, or any other 401. */
+const isSignedOut = (e: unknown) =>
+  e instanceof CloudError &&
+  (e.code === 'DEVICE_REVOKED' || e.code === 'ACCOUNT_DISABLED' || e.status === 401);
+
+const toAccountUser = (u: User): AccountUser => ({ name: u.name, email: u.email, role: u.role });
 
 type Persisted = Connection & {
   cursor: number;
@@ -68,12 +90,28 @@ type Ctx = {
   uploadOnMobileData: boolean;
   setUploadOnMobileData: (v: boolean) => void;
   client: () => CloudClient | null;
-  connect: (
+  /**
+   * Signs this phone in. On success the phone's earlier cloud metadata, outbox and cursor are
+   * reset (local files are kept) before the first sync of the new session.
+   */
+  connect: (serverUrl: string, how: SignIn, deviceName: string) => Promise<Connection>;
+  /** Ends this session (best effort on the server) and keeps every local file. */
+  signOut: () => Promise<void>;
+  // Account helpers that don't need a session.
+  authStatus: (serverUrl: string) => Promise<AuthStatus>;
+  register: (
     serverUrl: string,
-    how: { setupKey: string } | { sessionId: string; secret: string } | { shortCode: string },
-    deviceName: string,
-  ) => Promise<Connection>;
-  disconnect: () => Promise<void>;
+    a: { name: string; email: string; password: string },
+  ) => Promise<void>;
+  forgotPassword: (serverUrl: string, email: string) => Promise<void>;
+  resetPassword: (
+    serverUrl: string,
+    email: string,
+    code: string,
+    password: string,
+  ) => Promise<void>;
+  /** Needs a session; signs out every other device of this account. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   syncNow: () => Promise<void>;
   /** Queue the local document for upload (no-op when not connected). */
   queueUpload: (docId: string) => void;
@@ -348,6 +386,9 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       let p = persistedRef.current!;
       for (;;) {
         const ch = await c.changes(p.cursor);
+        if (persistedRef.current?.deviceId !== p.deviceId) {
+          return; // signed out or into another session meanwhile: drop this page
+        }
         const pending = new Set(outboxRef.current.map(o => o.docId));
         const merged = mergeRemote(library.current(), Object.values(ch.documents), pending);
         for (const eff of merged.effects) {
@@ -407,7 +448,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
           }
           saveOutbox(outboxRef.current.filter(o => o.opId !== op.opId));
         } catch (e) {
-          if (isNetworkError(e) || (e instanceof CloudError && e.code === 'DEVICE_REVOKED')) {
+          if (isNetworkError(e) || isSignedOut(e)) {
             throw e;
           }
           const attempts = op.attempts + 1;
@@ -425,9 +466,9 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       await pull(c);
       setStatus(waitingWifi ? 'waitingWifi' : 'idle');
     } catch (e) {
-      if (e instanceof CloudError && (e.code === 'DEVICE_REVOKED' || e.status === 401)) {
+      if (isSignedOut(e)) {
         setStatus('revoked');
-        setLastError('This phone was removed from your workspace.');
+        setLastError(SIGNED_OUT);
       } else if (isNetworkError(e)) {
         setStatus('offline');
       } else {
@@ -476,60 +517,97 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
 
   // ---------- public API ----------
 
+  /** Forget the cloud side on this phone; every local file stays. */
+  const resetCloudState = useCallback(() => {
+    saveOutbox([]);
+    library.replaceAll(detachFromCloud(library.current()));
+    setLastError(null);
+  }, [library, saveOutbox]);
+
   const connect = useCallback<Ctx['connect']>(
     async (serverUrl, how, deviceName) => {
       const c = new CloudClient(serverUrl, null);
-      let r: PairResult;
+      let r: PairResult & { user?: User };
       if ('setupKey' in how) {
-        r = await c.bootstrap(how.setupKey, deviceName);
+        r = await c.setup(how, deviceName);
+      } else if ('email' in how) {
+        r = await c.login(how.email, how.password, deviceName);
       } else if ('sessionId' in how) {
         r = await c.exchangeQr(how.sessionId, how.secret, deviceName);
       } else {
         r = await c.exchangeCode(how.shortCode, deviceName);
       }
+      let user = r.user ? toAccountUser(r.user) : undefined;
+      if (!user) {
+        // Pairing signs in as the user who created the code; learn who that is (best effort).
+        user = await new CloudClient(serverUrl, r.deviceToken)
+          .me()
+          .then(m => toAccountUser(m.user))
+          .catch(() => undefined);
+      }
+      // End the previous session, if any (best effort; it is usually already invalid).
+      const old = client();
+      if (old) {
+        old.logout().catch(() => {});
+      }
       await secure.set(TOKEN_KEY, r.deviceToken);
       tokenRef.current = r.deviceToken;
+      // The server doesn't know this phone's earlier document ids: start clean before the first
+      // sync. Local files stay and can be uploaded into the new workspace ("Upload all").
+      resetCloudState();
       const conn: Connection = {
         serverUrl,
         deviceId: r.device.id,
         deviceName: r.device.name,
         workspaceName: r.workspace.name,
+        ...(user ? { user } : {}),
       };
       savePersisted({ ...conn, cursor: 0, lastSyncAt: null, uploadOnMobileData: true });
       setStatus('idle');
       return conn;
     },
-    [savePersisted],
+    [client, resetCloudState, savePersisted],
   );
 
-  const disconnect = useCallback(async () => {
+  const signOut = useCallback(async () => {
     const c = client();
-    const p = persistedRef.current;
-    if (c && p && status !== 'revoked') {
-      // Best effort: revoke this device's token on the server (refused if it is the last device).
-      await c.revokeDevice(p.deviceId).catch(() => {});
+    if (c && status !== 'revoked') {
+      // Best effort: end this device session on the server.
+      await c.logout().catch(() => {});
     }
     await secure.delete(TOKEN_KEY);
     tokenRef.current = null;
     savePersisted(null);
-    saveOutbox([]);
-    // Keep every local file; drop cloud-only entries and cloud metadata.
-    library.replaceAll(
-      library
-        .current()
-        .filter(d => !!d.fileUri)
-        .map(d => ({
-          ...d,
-          sync: 'local' as const,
-          remoteId: undefined,
-          remoteRevision: undefined,
-          remoteVersionId: undefined,
-          syncError: undefined,
-        })),
-    );
+    resetCloudState();
     setStatus('idle');
-    setLastError(null);
-  }, [client, library, saveOutbox, savePersisted, status]);
+  }, [client, resetCloudState, savePersisted, status]);
+
+  const authStatus = useCallback<Ctx['authStatus']>(
+    serverUrl => new CloudClient(serverUrl, null).authStatus(),
+    [],
+  );
+  const register = useCallback<Ctx['register']>(async (serverUrl, a) => {
+    await new CloudClient(serverUrl, null).register(a);
+  }, []);
+  const forgotPassword = useCallback<Ctx['forgotPassword']>(async (serverUrl, email) => {
+    await new CloudClient(serverUrl, null).forgot(email);
+  }, []);
+  const resetPassword = useCallback<Ctx['resetPassword']>(
+    async (serverUrl, email, code, password) => {
+      await new CloudClient(serverUrl, null).reset(email, code, password);
+    },
+    [],
+  );
+  const changePassword = useCallback<Ctx['changePassword']>(
+    async (currentPassword, newPassword) => {
+      const c = client();
+      if (!c) {
+        throw new CloudError(0, 'NOT_CONNECTED', 'Sign in first.');
+      }
+      await c.changePassword(currentPassword, newPassword);
+    },
+    [client],
+  );
 
   const queueUpload = useCallback(
     (docId: string) => {
@@ -640,6 +718,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
             deviceId: persisted.deviceId,
             deviceName: persisted.deviceName,
             workspaceName: persisted.workspaceName,
+            user: persisted.user,
           }
         : null,
       ready,
@@ -653,7 +732,12 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       setUploadOnMobileData,
       client,
       connect,
-      disconnect,
+      signOut,
+      authStatus,
+      register,
+      forgotPassword,
+      resetPassword,
+      changePassword,
       syncNow,
       queueUpload,
       queueRename,
@@ -673,7 +757,12 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       setUploadOnMobileData,
       client,
       connect,
-      disconnect,
+      signOut,
+      authStatus,
+      register,
+      forgotPassword,
+      resetPassword,
+      changePassword,
       syncNow,
       queueUpload,
       queueRename,

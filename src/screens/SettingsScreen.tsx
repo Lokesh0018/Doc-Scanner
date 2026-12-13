@@ -28,7 +28,7 @@ type Picker = 'pageSize' | 'quality' | 'filter' | null;
 export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
   const cloud = useCloud();
   const appUpdate = useAppUpdate();
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const { prefs, update } = usePreferences();
   const { session } = useSession();
   const snackbar = useSnackbar();
@@ -68,12 +68,26 @@ export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
           {cloud.connection ? (
             <>
               <ListRow
-                title={cloud.connection.workspaceName}
-                subtitle={`${cloud.connection.serverUrl.replace(/^https?:\/\//, '')} · ${syncLine(
-                  cloud,
-                )}`}
+                title={
+                  cloud.connection.user
+                    ? `Signed in as ${cloud.connection.user.name}`
+                    : cloud.connection.workspaceName
+                }
+                subtitle={`${
+                  cloud.connection.user?.email ??
+                  cloud.connection.serverUrl.replace(/^https?:\/\//, '')
+                } · ${syncLine(cloud)}`}
                 icon="lock"
               />
+              {cloud.status === 'revoked' ? (
+                <ListRow
+                  title="Sign in again"
+                  subtitle="Your documents on this phone are kept."
+                  icon="lock"
+                  chevron
+                  onPress={() => navigation.navigate('Connect')}
+                />
+              ) : null}
               <ListRow
                 title="Sync now"
                 icon="reset"
@@ -109,17 +123,25 @@ export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
                   />
                 }
               />
+              {cloud.status !== 'revoked' ? (
+                <ListRow
+                  title="Change password"
+                  icon="edit"
+                  chevron
+                  onPress={() => navigation.navigate('ChangePassword')}
+                />
+              ) : null}
               <ListRow
-                title="Disconnect this phone"
+                title="Sign out"
                 icon="close"
                 destructive
-                onPress={() => setConfirmDisconnect(true)}
+                onPress={() => setConfirmSignOut(true)}
               />
             </>
           ) : (
             <ListRow
-              title="Connect to your workspace"
-              subtitle="Sync scans with your laptop through your own server."
+              title="Sign in"
+              subtitle="Sync scans with your account on your own server and in the web app."
               icon="lock"
               chevron
               onPress={() => navigation.navigate('Connect')}
@@ -203,8 +225,9 @@ export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
         <View style={styles.privacy}>
           <Icon name="lock" size={20} color={paper.textTertiary} />
           <Text variant="callout" color={paper.textSecondary} style={styles.flex}>
-            Everything stays on this device. My Doc Scanner has no internet access, no account and
-            no tracking.
+            {cloud.connection
+              ? 'Documents sync only with your own server. No ads, no tracking.'
+              : 'Everything stays on this device until you sign in to sync. No ads, no tracking.'}
           </Text>
         </View>
       </View>
@@ -263,17 +286,17 @@ export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
       </BottomSheet>
 
       <Dialog
-        visible={confirmDisconnect}
-        title="Disconnect this phone?"
-        message="Documents saved on this phone stay here. Cloud-only documents disappear from this phone, and it stops syncing until you pair it again."
-        confirmLabel="Disconnect"
+        visible={confirmSignOut}
+        title="Sign out?"
+        message="Documents saved on this phone stay here. Documents that are only in the cloud disappear from this phone, and syncing stops until you sign in again."
+        confirmLabel="Sign out"
         destructive
         onConfirm={async () => {
-          setConfirmDisconnect(false);
-          await cloud.disconnect();
-          snackbar.show({ message: 'This phone is no longer connected' });
+          setConfirmSignOut(false);
+          await cloud.signOut();
+          snackbar.show({ message: 'Signed out. Your documents on this phone are kept.' });
         }}
-        onCancel={() => setConfirmDisconnect(false)}
+        onCancel={() => setConfirmSignOut(false)}
       />
       <Dialog
         visible={confirmClear}
@@ -330,7 +353,7 @@ function syncLine(cloud: ReturnType<typeof useCloud>): string {
     case 'waitingWifi':
       return `${pending} waiting for Wi-Fi`;
     case 'revoked':
-      return 'This phone was removed — reconnect to sync';
+      return 'Signed out — sign in again to sync';
     case 'error':
       return cloud.lastError ?? 'Sync problem — will retry';
     default: {

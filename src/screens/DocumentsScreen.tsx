@@ -81,8 +81,10 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
           {connected && cloud.status === 'revoked' ? (
             <Banner
               tone="danger"
-              title="This phone was removed from your workspace"
-              message="Documents on this phone are safe. Reconnect in Settings to sync again."
+              title="You were signed out"
+              message="Documents on this phone are safe. Sign in again to sync."
+              actionLabel="Sign in"
+              onAction={() => navigation.navigate('Connect')}
             />
           ) : connected && cloud.status === 'offline' && cloud.outbox.length ? (
             <Banner

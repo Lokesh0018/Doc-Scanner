@@ -251,3 +251,22 @@ export function normalizeServerUrl(input: string): string | null {
     return null;
   }
 }
+
+/**
+ * Forgets everything this phone knew about a cloud workspace, keeping every local file:
+ * cloud-only entries (no local file) are dropped, the rest become local-only documents.
+ * Used on sign-out and on every new sign-in (the server's ids from an earlier session are not
+ * valid in the new workspace, so local documents must be uploaded again).
+ */
+export function detachFromCloud(docs: LibraryDoc[]): LibraryDoc[] {
+  return docs
+    .filter(d => !!d.fileUri)
+    .map(d => ({
+      ...d,
+      sync: 'local' as const,
+      remoteId: undefined,
+      remoteRevision: undefined,
+      remoteVersionId: undefined,
+      syncError: undefined,
+    }));
+}
