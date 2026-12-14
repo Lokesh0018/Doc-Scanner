@@ -44,6 +44,12 @@ describe('design tokens meet WCAG AA', () => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(AA_TEXT);
   });
 
+  it('the favourite star is visible on light surfaces (≥ 3:1 for graphics)', () => {
+    expect(contrast(paper.star, paper.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrast(paper.star, paper.canvas)).toBeGreaterThanOrEqual(3);
+    expect(contrast(paper.star, paper.surfaceSunken)).toBeGreaterThanOrEqual(3);
+  });
+
   it('detection overlay is visible against the camera background (≥ 3:1 for graphics)', () => {
     expect(contrast(immersive.detect, immersive.bg)).toBeGreaterThanOrEqual(3);
     expect(contrast(immersive.detectWarn, immersive.bg)).toBeGreaterThanOrEqual(3);

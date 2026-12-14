@@ -12,6 +12,8 @@ type Props = {
   onPress: () => void;
   variant?: Variant;
   color?: string;
+  /** Fills closed glyphs, e.g. a filled star for an active favourite. */
+  iconFill?: string;
   disabled?: boolean;
   selected?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -24,6 +26,7 @@ export function IconButton({
   onPress,
   variant = 'plain',
   color,
+  iconFill,
   disabled,
   selected,
   style,
@@ -53,7 +56,7 @@ export function IconButton({
         style,
       ]}
     >
-      <Icon name={icon} color={fg} />
+      <Icon name={icon} color={fg} fill={iconFill} />
     </Pressable>
   );
 }

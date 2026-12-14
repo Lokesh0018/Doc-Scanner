@@ -45,12 +45,17 @@ export function parseStoredSession(raw: string | null | undefined): ScanSession 
     if (pages.length === 0) {
       return null;
     }
-    return {
+    const restored: ScanSession = {
       id: s.id,
       title: s.title,
       createdAt: isNum(s.createdAt) ? s.createdAt : Date.now(),
       pages,
     };
+    // Optional (added with ID card mode); unknown values fall back to a plain document session.
+    if (s.kind === 'idcard') {
+      restored.kind = 'idcard';
+    }
+    return restored;
   } catch {
     return null;
   }

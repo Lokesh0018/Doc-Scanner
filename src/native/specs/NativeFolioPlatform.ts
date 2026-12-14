@@ -52,6 +52,13 @@ export interface Spec extends TurboModule {
   openFile(uri: string, mimeType: string): Promise<boolean>;
   /** Whether a file:// URI managed by the app still exists. */
   fileExists(uri: string): Promise<boolean>;
+  /**
+   * Puts plain text on the system clipboard. `sensitive` marks it as sensitive so Android 13+ hides
+   * it from the clipboard preview (e.g. Wi-Fi passwords).
+   */
+  copyText(text: string, sensitive: boolean): Promise<void>;
+  /** Light confirmation haptic (view haptic feedback: no VIBRATE permission). Best-effort no-op. */
+  haptic(): void;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('FolioPlatform');

@@ -14,10 +14,12 @@ import {
   sessionReducer,
   type SessionAction,
 } from '../domain/session';
+import { defaultIdCardTitle, usesIdCardLayout } from '../domain/idcard';
 import type { ScanPage, ScanSession } from '../domain/types';
 import {
   deleteStagedFile,
   startCompose,
+  startIdCardCompose,
   type ComposedPdf,
   type ComposeJob,
   type PdfLayoutOptions,
@@ -32,6 +34,13 @@ type Ctx = {
   dispatch: React.Dispatch<SessionAction>;
   /** Starts a session if none exists; returns its id. */
   ensureSession: () => void;
+  /**
+   * Starts a fresh ID card session (front + back → one true-size sheet), replacing the current
+   * session state. Callers discard any unfinished scan first.
+   */
+  startIdCardSession: () => void;
+  /** True when export will combine the session's 1–2 pages into the ID card sheet. */
+  idCardLayout: boolean;
   addPages: (pages: ScanPage[]) => void;
   /** Ends the session and deletes its app-private working files. */
   discard: () => Promise<void>;
@@ -65,17 +74,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const pdfCache = useRef<{ key: string; pdf: ComposedPdf } | null>(null);
   const inflight = useRef<{ key: string; job: ComposeJob } | null>(null);
 
+  const session = state.session;
+  const isIdSession = session?.kind === 'idcard';
+  const idCardLayout = usesIdCardLayout(session);
+
   const layout = useMemo<PdfLayoutOptions>(
     () =>
       layoutOverride ?? {
-        pageSize: prefs.defaultPageSize,
+        // ID copies are what offices ask for on A4; the user can still change it on Export.
+        pageSize: isIdSession ? 'A4' : prefs.defaultPageSize,
         quality: prefs.defaultQuality,
         orientation: 'auto',
       },
-    [layoutOverride, prefs.defaultPageSize, prefs.defaultQuality],
+    [layoutOverride, isIdSession, prefs.defaultPageSize, prefs.defaultQuality],
   );
-
-  const session = state.session;
 
   // Restore an unfinished scan after the app was closed or killed. Pages whose files are gone
   // (e.g. after "Clear temporary files") are dropped instead of being shown broken.
@@ -129,6 +141,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session]);
 
+  const startIdCardSession = useCallback(() => {
+    const now = Date.now();
+    setLayout(null);
+    dispatch({
+      type: 'session/start',
+      id: newId(),
+      title: defaultIdCardTitle(new Date(now)),
+      now,
+      kind: 'idcard',
+    });
+  }, []);
+
   const addPages = useCallback((pages: ScanPage[]) => dispatch({ type: 'pages/add', pages }), []);
 
   const discard = useCallback(async () => {
@@ -151,7 +175,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       return { promise, cancel: () => {}, onProgress: () => () => {} };
     }
     const uris = pages.map(pageImageUri);
-    const key = JSON.stringify([uris, layout]);
+    const key = JSON.stringify([uris, layout, idCardLayout]);
     const cached = pdfCache.current;
     if (cached?.key === key) {
       const done: ComposedPdf = cached.pdf;
@@ -170,7 +194,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
     // A different build is now irrelevant: stop it.
     inflight.current?.job.cancel();
-    const job = startCompose(uris, layout);
+    const job = idCardLayout ? startIdCardCompose(uris, layout) : startCompose(uris, layout);
     inflight.current = { key, job };
     job.promise
       .then(pdf => {
@@ -187,11 +211,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         }
       });
     return job;
-  }, [session, layout]);
+  }, [session, layout, idCardLayout]);
 
   const value = useMemo(
-    () => ({ session, dispatch, ensureSession, addPages, discard, layout, setLayout, buildPdf }),
-    [session, ensureSession, addPages, discard, layout, buildPdf],
+    () => ({
+      session,
+      dispatch,
+      ensureSession,
+      startIdCardSession,
+      idCardLayout,
+      addPages,
+      discard,
+      layout,
+      setLayout,
+      buildPdf,
+    }),
+    [session, ensureSession, startIdCardSession, idCardLayout, addPages, discard, layout, buildPdf],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

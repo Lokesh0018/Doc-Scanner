@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -22,7 +22,7 @@ import { filterByScope, filterByTitle, type Scope } from '../domain/library';
 import type { TabProps } from '../navigation/types';
 import { fonts, layout, paper, radius, space } from '../theme';
 
-export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
+export function DocumentsScreen({ navigation, route }: TabProps<'Documents'>) {
   const insets = useSafeAreaInsets();
   const { docs, loaded } = useLibrary();
   const cloud = useCloud();
@@ -30,16 +30,27 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
   const [scope, setScope] = useState<Scope>('all');
   const [refreshing, setRefreshing] = useState(false);
   const connected = !!cloud.connection;
+  // Home → Favourites → "See all" asks for the favourites filter; consume it once.
+  const requested = route.params?.scope;
+  useEffect(() => {
+    if (requested) {
+      setScope(requested);
+      navigation.setParams({ scope: undefined });
+    }
+  }, [requested, navigation]);
+  // Favourites work without an account; the phone/cloud split only makes sense when signed in.
+  const effectiveScope: Scope = connected || scope === 'favorites' ? scope : 'all';
   const localOnly = connected
     ? docs.filter(d => d.fileUri && !d.remoteId && d.sync === 'local')
     : [];
+  const pdfCount = docs.filter(d => d.kind === 'pdf').length;
   const { width } = useWindowDimensions();
   const cols = width >= 600 ? 3 : 2;
   const gridWidth = Math.min(width, layout.maxContentWidth + 2 * layout.gutter) - 2 * layout.gutter;
   const tile = (gridWidth - (cols - 1) * space.lg) / cols;
   const shown = useMemo(
-    () => filterByTitle(filterByScope(docs, connected ? scope : 'all'), query),
-    [docs, query, scope, connected],
+    () => filterByTitle(filterByScope(docs, effectiveScope), query),
+    [docs, query, effectiveScope],
   );
 
   return (
@@ -47,9 +58,22 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
       inTabs
       header={
         <View style={[styles.head, { paddingTop: insets.top + space.lg }]}>
-          <Text variant="title" accessibilityRole="header">
-            Documents
-          </Text>
+          <View style={styles.titleRow}>
+            <Text variant="title" accessibilityRole="header" style={styles.flex}>
+              Documents
+            </Text>
+            {pdfCount >= 2 ? (
+              <Button
+                label="Merge PDFs"
+                icon="merge"
+                variant="ghost"
+                size="sm"
+                onPress={() => navigation.navigate('PdfMerge')}
+                testID="documents-merge"
+                style={styles.tap44}
+              />
+            ) : null}
+          </View>
           {docs.length > 0 ? (
             <View style={styles.search}>
               <Icon name="search" size={18} color={paper.textSecondary} />
@@ -66,16 +90,25 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
               />
             </View>
           ) : null}
-          {connected ? (
+          {docs.length > 0 ? (
             <SegmentedControl
               label="Show"
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'phone', label: 'On this phone' },
-                { value: 'cloud', label: 'In cloud' },
-              ]}
-              value={scope}
+              options={
+                connected
+                  ? [
+                      { value: 'all', label: 'All' },
+                      { value: 'favorites', label: 'Favourites' },
+                      { value: 'phone', label: 'On this phone' },
+                      { value: 'cloud', label: 'In cloud' },
+                    ]
+                  : [
+                      { value: 'all', label: 'All' },
+                      { value: 'favorites', label: 'Favourites' },
+                    ]
+              }
+              value={effectiveScope}
               onChange={setScope}
+              scrollable
             />
           ) : null}
           {connected && cloud.status === 'revoked' ? (
@@ -140,6 +173,12 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
               <Text variant="callout" color={paper.textSecondary} align="center">
                 No titles match “{query.trim()}”.
               </Text>
+            ) : effectiveScope === 'favorites' ? (
+              <EmptyState
+                icon="star"
+                title="No favourites yet"
+                message="Open a document and tap the star to keep it here and at the top of Home."
+              />
             ) : undefined
           }
           refreshControl={
@@ -170,6 +209,9 @@ export function DocumentsScreen({ navigation }: TabProps<'Documents'>) {
 }
 
 const styles = StyleSheet.create({
+  tap44: { height: 44 },
+  flex: { flex: 1 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
   head: { paddingHorizontal: layout.gutter, paddingBottom: space.md, gap: space.md },
   search: {
     flexDirection: 'row',

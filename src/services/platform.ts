@@ -37,3 +37,29 @@ export const openPdf = (uri: string) => NativePlatform.openPdf(uri);
 export const shareFile = (uri: string, title: string, mimeType: string) =>
   NativePlatform.shareFile(uri, title, mimeType);
 export const openFile = (uri: string, mimeType: string) => NativePlatform.openFile(uri, mimeType);
+
+/** SAF "save as" for any app-private file (e.g. a PNG); `fileName` includes the extension. */
+export async function saveFile(
+  sourceUri: string,
+  fileName: string,
+  mimeType: string,
+): Promise<SaveOutcome> {
+  const r = await NativePlatform.saveDocument(sourceUri, fileName, mimeType);
+  if (r.status === 'saved') {
+    return { status: 'saved', uri: r.uri, displayName: r.displayName || fileName };
+  }
+  return { status: 'cancelled' };
+}
+
+/** Clipboard (RN core's Clipboard is deprecated). `sensitive` hides it from Android 13+ previews. */
+export const copyText = (text: string, sensitive = false) =>
+  NativePlatform.copyText(text, sensitive);
+
+/** Light confirmation haptic; silently does nothing where unsupported. */
+export function haptic() {
+  try {
+    NativePlatform.haptic();
+  } catch {
+    // best-effort
+  }
+}

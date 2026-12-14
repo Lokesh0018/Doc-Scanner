@@ -42,17 +42,41 @@ export type IconName =
   | 'mail'
   | 'user'
   | 'laptop'
-  | 'link';
+  | 'link'
+  | 'star'
+  | 'merge'
+  | 'tools'
+  | 'compress'
+  | 'extract'
+  | 'chevronLeft'
+  | 'qr'
+  | 'wifi'
+  | 'phone'
+  | 'message'
+  | 'mapPin'
+  | 'text'
+  | 'history'
+  | 'signature'
+  | 'minus'
+  | 'chevronUp'
+  | 'chevronDown';
 
-type Props = { name: IconName; size?: number; color: string; strokeWidth?: number };
+type Props = {
+  name: IconName;
+  size?: number;
+  color: string;
+  strokeWidth?: number;
+  /** Fill for closed glyphs (e.g. a filled `star` for "favourite"); outline when omitted. */
+  fill?: string;
+};
 
-export function Icon({ name, size = 24, color, strokeWidth = 1.75 }: Props) {
+export function Icon({ name, size = 24, color, strokeWidth = 1.75, fill }: Props) {
   const s = {
     stroke: color,
     strokeWidth,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    fill: 'none',
+    fill: fill ?? 'none',
   };
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
@@ -309,6 +333,13 @@ function renderGlyph(name: IconName, s: S, color: string) {
           <Path d="M3 18.5h18" {...s} />
         </>
       );
+    case 'star':
+      return (
+        <Path
+          d="M12 3.6l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.62l-5.1 2.68.97-5.68-4.12-4.02 5.7-.83z"
+          {...s}
+        />
+      );
     case 'link':
       return (
         <>
@@ -316,5 +347,110 @@ function renderGlyph(name: IconName, s: S, color: string) {
           <Path d="M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1" {...s} />
         </>
       );
+    case 'merge':
+      return (
+        <>
+          <Rect x="3.5" y="4.5" width="7" height="9" rx="1.5" {...s} />
+          <Rect x="13.5" y="4.5" width="7" height="9" rx="1.5" {...s} />
+          <Path d="M7 13.5v2.5a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 17 16v-2.5M12 17.5v3" {...s} />
+        </>
+      );
+    case 'tools':
+      return (
+        <>
+          <Rect x="4" y="4" width="6.5" height="6.5" rx="1.5" {...s} />
+          <Rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" {...s} />
+          <Rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" {...s} />
+          <Path d="M16.75 13.5v6.5M13.5 16.75h6.5" {...s} />
+        </>
+      );
+    case 'compress':
+      return (
+        <>
+          <Path d="M12 3.5V9M9 6.5L12 9l3-2.5M12 20.5V15M9 17.5l3-2.5 3 2.5" {...s} />
+          <Path d="M4.5 12h15" {...s} />
+        </>
+      );
+    case 'extract':
+      return (
+        <>
+          <Path
+            d="M7 3.5h7l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"
+            {...s}
+          />
+          <Path d="M12 10.5v6M9.5 14l2.5 2.5 2.5-2.5" {...s} />
+        </>
+      );
+    case 'chevronLeft':
+      return <Path d="M14.5 6l-6 6 6 6" {...s} />;
+    case 'qr':
+      return (
+        <>
+          <Rect x="4" y="4" width="6" height="6" rx="1" {...s} />
+          <Rect x="14" y="4" width="6" height="6" rx="1" {...s} />
+          <Rect x="4" y="14" width="6" height="6" rx="1" {...s} />
+          <Path d="M14 14h2.5M14 17.5V20M17.5 20H20M20 14v3M17.25 17.25h.01" {...s} />
+        </>
+      );
+    case 'wifi':
+      return (
+        <>
+          <Path
+            d="M2.8 9.2a13.5 13.5 0 0 1 18.4 0M5.8 12.6a9 9 0 0 1 12.4 0M8.8 16a4.6 4.6 0 0 1 6.4 0"
+            {...s}
+          />
+          <Circle cx="12" cy="19.2" r="1.1" fill={color} />
+        </>
+      );
+    case 'phone':
+      return (
+        <Path
+          d="M6.6 3.5h2.6l1.4 4-2 1.3a11 11 0 0 0 6.6 6.6l1.3-2 4 1.4v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"
+          {...s}
+        />
+      );
+    case 'message':
+      return (
+        <>
+          <Path
+            d="M4.5 6A1.5 1.5 0 0 1 6 4.5h12A1.5 1.5 0 0 1 19.5 6v9a1.5 1.5 0 0 1-1.5 1.5H9.5l-5 3.5z"
+            {...s}
+          />
+          <Path d="M8.5 9h7M8.5 12h4.5" {...s} />
+        </>
+      );
+    case 'mapPin':
+      return (
+        <>
+          <Path d="M12 20.5s-6.5-5.4-6.5-10.5a6.5 6.5 0 0 1 13 0c0 5.1-6.5 10.5-6.5 10.5z" {...s} />
+          <Circle cx="12" cy="10" r="2.3" {...s} />
+        </>
+      );
+    case 'text':
+      return <Path d="M5 6.5h14M5 10.5h14M5 14.5h14M5 18.5h8" {...s} />;
+    case 'history':
+      return (
+        <>
+          <Path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" {...s} />
+          <Path d="M4.5 4.5v4h4M12 8.5V12l2.75 1.75" {...s} />
+        </>
+      );
+    case 'signature':
+      // Pen nib over a signed baseline.
+      return (
+        <>
+          <Path
+            d="M13.5 6.5l4 4M15.6 4.4a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L11 17l-4 1 1-4z"
+            {...s}
+          />
+          <Path d="M3.5 20.5c1.5-1.6 2.6-1.6 3.4 0 .8 1.4 1.8 1.4 3.1 0M14 20.5h6.5" {...s} />
+        </>
+      );
+    case 'minus':
+      return <Path d="M5 12h14" {...s} />;
+    case 'chevronUp':
+      return <Path d="M6 14.5l6-6 6 6" {...s} />;
+    case 'chevronDown':
+      return <Path d="M6 9.5l6 6 6-6" {...s} />;
   }
 }

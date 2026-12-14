@@ -2,12 +2,13 @@ import React, { useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useCloud } from '../app/CloudProvider';
 import { useLibrary } from '../app/LibraryProvider';
-import { useSession } from '../app/SessionProvider';
+import { pageImageUri, useSession } from '../app/SessionProvider';
 import { Banner } from '../components/Banner';
 import { Button } from '../components/Button';
 import { Header } from '../components/Header';
 import { Icon } from '../components/Icon';
 import { ProgressOverlay } from '../components/ProgressOverlay';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
 import { TextField } from '../components/TextField';
@@ -15,10 +16,12 @@ import { validateFileName } from '../domain/session';
 import { HOME_ROUTE, type ScreenProps } from '../navigation/types';
 import { describeNativeError } from '../services/imaging';
 import { PdfCancelledError, type ComposeJob } from '../services/pdf';
-import { addToLibrary, saveDocument } from '../services/platform';
+import { fileSize } from '../services/cloud';
+import { getImageInfo } from '../services/imaging';
+import { addToLibrary, saveDocument, saveFile } from '../services/platform';
 import { layout, paper, radius, space } from '../theme';
 import { newId } from '../utils/format';
-import { PageSetupForm } from './PdfPreviewScreen';
+import { ID_CARD_LAYOUT_NOTE, PageSetupForm } from './PdfPreviewScreen';
 
 type Phase =
   | { kind: 'idle' }
@@ -27,12 +30,13 @@ type Phase =
   | { kind: 'error'; message: string };
 
 export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
-  const { session, layout: pdfLayout, setLayout, buildPdf } = useSession();
+  const { session, layout: pdfLayout, setLayout, buildPdf, idCardLayout } = useSession();
   const library = useLibrary();
   const cloud = useCloud();
   const [name, setName] = useState(session?.title ?? '');
   const [toLibrary, setToLibrary] = useState(true);
   const [toFolder, setToFolder] = useState(false);
+  const [format, setFormat] = useState<'pdf' | 'image'>('pdf');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const jobRef = useRef<ComposeJob | null>(null);
   const check = validateFileName(name);
@@ -40,6 +44,10 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
 
   const save = async () => {
     if (!check.ok || !canSave) {
+      return;
+    }
+    if (format === 'image') {
+      await saveImages();
       return;
     }
     try {
@@ -118,12 +126,93 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
     }
   };
 
+  /** Each page becomes its own image document (JPEG/PNG as processed), synced like PDFs. */
+  const saveImages = async () => {
+    if (!check.ok) {
+      return;
+    }
+    const pages = session?.pages ?? [];
+    try {
+      let firstId: string | undefined;
+      let total = 0;
+      let folder: 'saved' | 'cancelled' | 'none' = 'none';
+      let displayName = '';
+      for (let i = 0; i < pages.length; i++) {
+        setPhase({ kind: 'building', done: i, total: pages.length });
+        const src = pageImageUri(pages[i]);
+        const info = await getImageInfo(src);
+        const mimeType = info.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+        const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+        const title =
+          pages.length === 1 ? check.value : `${check.value} (${i + 1} of ${pages.length})`;
+        if (toLibrary) {
+          const fileUri = await addToLibrary(src);
+          const byteSize = await fileSize(fileUri);
+          total += byteSize;
+          const now = Date.now();
+          const id = newId();
+          firstId ??= id;
+          library.add({
+            id,
+            title,
+            kind: 'image',
+            mimeType,
+            fileUri,
+            pageCount: 1,
+            byteSize,
+            createdAt: now + i, // keep page order in "most recent first" lists
+            updatedAt: now + i,
+            sync: 'local',
+          });
+          cloud.queueUpload(id);
+        }
+        if (toFolder) {
+          setPhase({ kind: 'working', step: 'folder' });
+          const r = await saveFile(src, `${title}.${ext}`, mimeType);
+          if (r.status === 'saved') {
+            folder = 'saved';
+            displayName = r.displayName;
+          } else if (!toLibrary) {
+            setPhase({ kind: 'idle' });
+            return;
+          } else {
+            folder = 'cancelled';
+            break;
+          }
+        }
+      }
+      setPhase({ kind: 'idle' });
+      navigation.reset({
+        index: 1,
+        routes: [
+          HOME_ROUTE,
+          {
+            name: 'ExportSuccess',
+            params: {
+              docId: pages.length === 1 ? firstId : undefined,
+              displayName:
+                displayName ||
+                (pages.length === 1 ? `${check.value}.jpg` : `${pages.length} images`),
+              pageCount: pages.length,
+              byteSize: total,
+              folder,
+            },
+          },
+        ],
+      });
+    } catch (e) {
+      setPhase({ kind: 'error', message: describeNativeError(e, 'The images couldn’t be saved.') });
+    }
+  };
+
   const working = phase.kind === 'working' || phase.kind === 'building';
   const overlayTitle =
     phase.kind === 'working'
       ? phase.step === 'library'
         ? 'Saving in My Doc Scanner…'
         : 'Saving to folder…'
+      : format === 'image'
+      ? 'Saving images…'
       : 'Building PDF…';
 
   return (
@@ -131,7 +220,7 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
       scroll
       header={
         <Header
-          title="Save PDF"
+          title={format === 'image' ? 'Save images' : 'Save PDF'}
           onBack={() => navigation.goBack()}
           backIcon="close"
           backLabel="Close"
@@ -139,7 +228,11 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
       }
       footer={
         <Button
-          label="Save PDF"
+          label={
+            format === 'image'
+              ? `Save ${session?.pages.length === 1 ? 'image' : 'images'}`
+              : 'Save PDF'
+          }
           icon="download"
           size="lg"
           disabled={!canSave}
@@ -159,11 +252,26 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
             onAction={save}
           />
         ) : null}
+        <SegmentedControl
+          label="Save as"
+          options={[
+            { value: 'pdf', label: 'PDF document' },
+            { value: 'image', label: 'Images (JPG)' },
+          ]}
+          value={format}
+          onChange={setFormat}
+        />
+        {format === 'image' && (session?.pages.length ?? 0) > 1 ? (
+          <Text variant="caption" color={paper.textSecondary}>
+            Each of the {session?.pages.length} pages is saved as its own image, named “
+            {check.ok ? check.value : 'Name'} (1 of {session?.pages.length})” and so on.
+          </Text>
+        ) : null}
         <TextField
           label="File name"
           value={name}
           onChangeText={setName}
-          suffix=".pdf"
+          suffix={format === 'image' ? '.jpg' : '.pdf'}
           autoCapitalize="sentences"
           autoCorrect={false}
           returnKeyType="done"
@@ -198,9 +306,15 @@ export function ExportScreen({ navigation }: ScreenProps<'Export'>) {
           ) : null}
         </View>
 
-        <View style={styles.setup}>
-          <PageSetupForm value={pdfLayout} onChange={setLayout} />
-        </View>
+        {format === 'pdf' && idCardLayout ? (
+          <Banner tone="info" title="ID card layout" message={ID_CARD_LAYOUT_NOTE} />
+        ) : null}
+
+        {format === 'pdf' ? (
+          <View style={styles.setup}>
+            <PageSetupForm value={pdfLayout} onChange={setLayout} idCard={idCardLayout} />
+          </View>
+        ) : null}
       </View>
       <ProgressOverlay
         visible={working}

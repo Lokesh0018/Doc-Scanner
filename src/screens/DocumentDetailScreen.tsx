@@ -4,6 +4,7 @@ import {
   FlatList,
   Image,
   PixelRatio,
+  Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -18,6 +19,7 @@ import { docMeta, formatDate, SyncBadge, useDocThumbnail } from '../components/D
 import { EmptyState } from '../components/EmptyState';
 import { Header } from '../components/Header';
 import { IconButton } from '../components/IconButton';
+import { PdfToolsSheet, type PdfTool } from '../components/PdfToolsSheet';
 import { Screen } from '../components/Screen';
 import { useSnackbar } from '../components/Snackbar';
 import { Text } from '../components/Text';
@@ -41,6 +43,7 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
   const [busy, setBusy] = useState<'share' | 'open' | 'save' | 'download' | null>(null);
   const [progress, setProgress] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   if (!doc) {
     return (
@@ -68,6 +71,20 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
     }
   };
 
+  const viewable = doc.kind === 'pdf' && !!doc.fileUri;
+  const view = (page = 0) => navigation.navigate('PdfViewer', { id: doc.id, page });
+  const openTool = (t: PdfTool) => {
+    if (t === 'merge') {
+      navigation.navigate('PdfMerge', { ids: [doc.id] });
+    } else if (t === 'compress') {
+      navigation.navigate('PdfCompress', { id: doc.id });
+    } else if (t === 'sign') {
+      navigation.navigate('PdfSign', { id: doc.id });
+    } else {
+      navigation.navigate('PdfPages', { id: doc.id, mode: t });
+    }
+  };
+
   const fileName = `${doc.title}.${
     doc.kind === 'pdf' ? 'pdf' : doc.mimeType.split('/')[1]?.replace('jpeg', 'jpg')
   }`;
@@ -87,11 +104,60 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
           subtitle={docMeta(doc)}
           onBack={() => navigation.goBack()}
           divider
-          actions={<IconButton icon="edit" label="Rename" onPress={() => setRenaming(doc.title)} />}
+          actions={
+            <>
+              <IconButton
+                icon="star"
+                label={doc.favorite ? 'Remove from favourites' : 'Add to favourites'}
+                selected={!!doc.favorite}
+                color={doc.favorite ? paper.star : undefined}
+                iconFill={doc.favorite ? paper.star : undefined}
+                onPress={() => {
+                  const next = !doc.favorite;
+                  cloud.setFavorite(doc, next);
+                  snackbar.show({
+                    message: next ? 'Added to favourites' : 'Removed from favourites',
+                  });
+                }}
+                testID="detail-favorite"
+              />
+              <IconButton icon="edit" label="Rename" onPress={() => setRenaming(doc.title)} />
+              {doc.kind === 'pdf' ? (
+                <IconButton
+                  icon="tools"
+                  label="PDF tools"
+                  onPress={() => setToolsOpen(true)}
+                  testID="detail-tools"
+                />
+              ) : null}
+            </>
+          }
         />
       }
       footer={
         <View style={styles.footer}>
+          {viewable ? (
+            <View style={styles.row}>
+              <Button
+                label="View"
+                icon="eye"
+                size="lg"
+                onPress={() => view(0)}
+                style={styles.flex}
+                testID="detail-view"
+              />
+              {doc.pageCount > 0 ? (
+                <Button
+                  label="Sign"
+                  icon="signature"
+                  variant="secondary"
+                  size="lg"
+                  onPress={() => openTool('sign')}
+                  testID="detail-sign"
+                />
+              ) : null}
+            </View>
+          ) : null}
           {local ? (
             <View style={styles.row}>
               <Button
@@ -103,8 +169,10 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
                 style={styles.flex}
               />
               <Button
-                label="Open"
+                label="Open in…"
                 icon="open"
+                variant="secondary"
+                accessibilityHint="Opens it in another app"
                 loading={busy === 'open'}
                 onPress={() =>
                   run('open', async () => {
@@ -200,7 +268,13 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
         }
         renderItem={({ item }) =>
           local && doc.kind === 'pdf' ? (
-            <PdfPage uri={local} index={item} width={pageWidth} />
+            <Pressable
+              onPress={() => view(item)}
+              accessibilityRole="button"
+              accessibilityLabel={`Page ${item + 1}. Open in viewer`}
+            >
+              <PdfPage uri={local} index={item} width={pageWidth} />
+            </Pressable>
           ) : (
             <Preview doc={doc} width={pageWidth} />
           )
@@ -229,6 +303,13 @@ export function DocumentDetailScreen({ navigation, route }: ScreenProps<'Documen
           />
         </View>
       </BottomSheet>
+
+      <PdfToolsSheet
+        visible={toolsOpen}
+        doc={doc}
+        onClose={() => setToolsOpen(false)}
+        onPick={openTool}
+      />
 
       <Dialog
         visible={confirmDelete}

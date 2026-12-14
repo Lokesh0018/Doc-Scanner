@@ -1,5 +1,6 @@
 import NativeImaging from '../native/specs/NativeFolioImaging';
 import { quadFromArray, quadToArray } from '../domain/geometry';
+import type { IdCardSheetGeometry } from '../domain/idcard';
 import type { PageFilter, Quad, Rotation } from '../domain/types';
 
 export type ImageInfo = { width: number; height: number; mimeType: string };
@@ -20,6 +21,12 @@ export const processPage = (
 
 export const createPreview = (uri: string, maxEdge: number): Promise<ImageFile> =>
   NativeImaging.createPreview(uri, maxEdge);
+
+/** Combines front (+ back) card images into one true-size sheet image in the work cache. */
+export const composeIdCardPage = (
+  imageUris: string[],
+  geometry: IdCardSheetGeometry,
+): Promise<ImageFile> => NativeImaging.composeIdCardPage(imageUris, geometry);
 
 /** Perspective-corrects `uri` (source pixel space corners) into a new app-private JPEG. */
 export const warpPerspective = (uri: string, q: Quad, maxOutputEdge = 3508): Promise<ImageFile> =>

@@ -38,11 +38,16 @@ export type ScanPage = {
   errorMessage?: string;
 };
 
+/** 'idcard': front/back of an ID card, exported as one true-size sheet (see domain/idcard.ts). */
+export type SessionKind = 'document' | 'idcard';
+
 export type ScanSession = {
   id: string;
   title: string;
   pages: ScanPage[];
   createdAt: number;
+  /** Absent in sessions persisted before ID mode existed; treated as 'document'. */
+  kind?: SessionKind;
 };
 
 export type PageSize = 'A4' | 'LETTER' | 'ORIGINAL';

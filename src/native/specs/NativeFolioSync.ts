@@ -46,6 +46,8 @@ export interface Spec extends TurboModule {
   ): Promise<DownloadResult>;
 
   getNetworkState(): Promise<NetworkState>;
+  /** Size in bytes of an app-private file (file:// URI). */
+  fileSize(fileUri: string): Promise<number>;
   /** Installed app version (self-hosted updates). */
   getAppVersion(): Promise<{ versionCode: number; versionName: string }>;
   /** Downloads an update APK (no auth) to a private file; resolves only if size and SHA-256 match. */

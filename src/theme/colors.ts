@@ -33,6 +33,8 @@ export const paper = {
   warningSoft: '#FDF3E3',
   danger: '#B42318',
   dangerSoft: '#FDECEA',
+  /** Favourite star (graphic only, never text): ≥ 3:1 on surface, canvas and sunken. */
+  star: '#B87400',
   scrim: 'rgba(7,26,53,0.48)',
   ripple: 'rgba(16,24,40,0.08)',
   snackbar: brand.navy,

@@ -149,6 +149,21 @@ export function SettingsScreen({ navigation }: TabProps<'Settings'>) {
           )}
         </ListGroup>
 
+        <ListGroup title="Tools">
+          <ListRow
+            title="My signatures"
+            icon="signature"
+            chevron
+            onPress={() => navigation.navigate('Signatures')}
+          />
+          <ListRow
+            title="QR scan history"
+            icon="history"
+            chevron
+            onPress={() => navigation.navigate('QrHistory')}
+          />
+        </ListGroup>
+
         <ListGroup title="PDF defaults">
           <ListRow
             title="Page size"

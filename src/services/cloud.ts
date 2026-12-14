@@ -150,6 +150,9 @@ export class CloudClient {
       { title },
       { 'If-Match': String(revision) },
     );
+  /** Star / unstar. No If-Match: idempotent, never conflicts with a rename. */
+  setFavorite = (id: string, favorite: boolean) =>
+    this.json<{ document: RemoteDoc }>('PUT', `/documents/${id}/favorite`, { favorite });
   remove = (id: string, revision: number) =>
     this.json<void>('DELETE', `/documents/${id}`, undefined, { 'If-Match': String(revision) });
 
@@ -205,6 +208,7 @@ export const secure = {
 };
 
 export const sha256File = (uri: string) => NativeSync.sha256File(uri);
+export const fileSize = (uri: string) => NativeSync.fileSize(uri);
 
 /** Native chunk PUT; maps transport failures to OFFLINE. */
 export async function uploadChunk(

@@ -7,6 +7,7 @@ import {
   Linking,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +15,7 @@ import { usePreferences } from '../app/PreferencesProvider';
 import { useSession } from '../app/SessionProvider';
 import { useImportFromGallery } from '../app/useImport';
 import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
 import { EmptyState } from '../components/EmptyState';
 import { Header } from '../components/Header';
 import { Icon } from '../components/Icon';
@@ -21,6 +23,7 @@ import { IconButton } from '../components/IconButton';
 import { Screen } from '../components/Screen';
 import { useSnackbar } from '../components/Snackbar';
 import { Text } from '../components/Text';
+import { ID1_ASPECT, idCardStep } from '../domain/idcard';
 import type { ScanPage } from '../domain/types';
 import FolioCameraView from '../native/specs/FolioCameraViewNativeComponent';
 import { HOME_ROUTE, type ScreenProps } from '../navigation/types';
@@ -32,7 +35,7 @@ import {
 } from '../services/camera';
 import { describeNativeError } from '../services/imaging';
 import { immersive, radius, space } from '../theme';
-import { newId } from '../utils/format';
+import { newId, pageCountLabel } from '../utils/format';
 
 type FlashMode = 'off' | 'auto' | 'on';
 const FLASH_ORDER: FlashMode[] = ['off', 'auto', 'on'];
@@ -44,7 +47,10 @@ const FLASH_LABEL: Record<FlashMode, string> = {
 
 type Detection = { found: boolean; stable: boolean };
 
-export function CameraScreen({ navigation }: ScreenProps<'Camera'>) {
+const ID_STEP_LABEL = { front: 'Front side', back: 'Back side', done: 'Both sides captured' };
+
+export function CameraScreen({ navigation, route }: ScreenProps<'Camera'>) {
+  const idMode = route.params?.mode === 'idcard';
   const [permission, setPermission] = useState<CameraPermission | 'checking'>('checking');
 
   const recheck = useCallback(() => {
@@ -64,7 +70,7 @@ export function CameraScreen({ navigation }: ScreenProps<'Camera'>) {
   }, [recheck]);
 
   if (permission === 'granted') {
-    return <LiveCamera navigation={navigation} />;
+    return <LiveCamera navigation={navigation} idMode={idMode} />;
   }
 
   const ask = async () => setPermission(await requestCameraPermission());
@@ -117,11 +123,15 @@ export function CameraScreen({ navigation }: ScreenProps<'Camera'>) {
   );
 }
 
-function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
+function LiveCamera({
+  navigation,
+  idMode,
+}: Pick<ScreenProps<'Camera'>, 'navigation'> & { idMode: boolean }) {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
   const isFocused = useIsFocused();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  const { ensureSession, addPages } = useSession();
+  const { session, ensureSession, startIdCardSession, addPages, dispatch, discard } = useSession();
   const { prefs } = usePreferences();
   const snackbar = useSnackbar();
   const gallery = useImportFromGallery();
@@ -135,6 +145,12 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
   const [captured, setCaptured] = useState<ScanPage[]>([]);
   const [restartKey, setRestartKey] = useState(0);
   const busy = useRef(false);
+  // ID mode replaces an unfinished scan only after the user agrees (checked once, on entry).
+  const [confirmReplace, setConfirmReplace] = useState(
+    () => idMode && !!session && session.pages.length > 0,
+  );
+  const [replacing, setReplacing] = useState(false);
+  const idStep = idCardStep(captured.length);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', s => setAppActive(s === 'active'));
@@ -142,9 +158,10 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
   }, []);
 
   const active = isFocused && appActive && !error;
+  const shutterDisabled = !ready || capturing || (idMode && (idStep === 'done' || confirmReplace));
 
   const shoot = async () => {
-    if (busy.current || !ready) {
+    if (busy.current || shutterDisabled) {
       return;
     }
     busy.current = true;
@@ -160,7 +177,11 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
         filter: prefs.defaultFilter,
         status: 'imported',
       };
-      ensureSession();
+      if (idMode && captured.length === 0 && session?.kind !== 'idcard') {
+        startIdCardSession();
+      } else {
+        ensureSession();
+      }
       addPages([page]);
       setCaptured(prev => [...prev, page]);
     } catch (e) {
@@ -175,6 +196,9 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
     if (captured.length === 0) {
       return;
     }
+    if (idMode && idStep === 'front') {
+      return;
+    }
     navigation.reset({
       index: 2,
       routes: [
@@ -183,6 +207,27 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
         { name: 'Crop', params: { pageIds: captured.map(p => p.id), index: 0 } },
       ],
     });
+  };
+
+  /** ID mode: drop the most recent side so it can be shot again. */
+  const retakeLast = () => {
+    const lastPage = captured[captured.length - 1];
+    if (!lastPage) {
+      return;
+    }
+    dispatch({ type: 'pages/remove', pageId: lastPage.id });
+    setCaptured(prev => prev.slice(0, -1));
+  };
+
+  const replaceUnfinished = async () => {
+    // Keep the shutter locked until the old scan's files are gone (cleanup deletes unkept files).
+    setReplacing(true);
+    try {
+      await discard();
+    } finally {
+      setReplacing(false);
+      setConfirmReplace(false);
+    }
   };
 
   const close = () => {
@@ -198,11 +243,19 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
     ? null
     : !ready
     ? 'Starting camera…'
+    : idMode && idStep === 'done'
+    ? 'Retake a side or continue'
     : detection.stable
     ? 'Hold still · ready to capture'
     : detection.found
     ? 'Hold steady'
+    : idMode
+    ? 'Fit the card inside the frame'
     : 'Point at a document';
+
+  // Card guide: ID-1 landscape frame, as wide as comfortably fits the preview.
+  const frameWidth = Math.min(screenWidth - 2 * space.xxl, 440);
+  const frameHeight = frameWidth / ID1_ASPECT;
 
   const last = captured[captured.length - 1];
 
@@ -227,6 +280,31 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
           setError({ code: e.nativeEvent.code, message: e.nativeEvent.message });
         }}
       />
+
+      {idMode && !error ? (
+        <View
+          style={[styles.frameWrap, { top: insets.top + 64 }]}
+          pointerEvents="none"
+          accessible
+          accessibilityLabel={`ID card scan, ${ID_STEP_LABEL[idStep]}`}
+        >
+          <View style={styles.stepPill} accessibilityLiveRegion="polite">
+            <Text variant="caption" color={immersive.textSecondary} tabular>
+              {idStep === 'done' ? 'ID card' : `Step ${idStep === 'front' ? 1 : 2} of 2`}
+            </Text>
+            <Text variant="bodyStrong" color={immersive.text}>
+              {ID_STEP_LABEL[idStep]}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.cardFrame,
+              { width: frameWidth, height: frameHeight },
+              detection.stable && styles.cardFrameReady,
+            ]}
+          />
+        </View>
+      ) : null}
 
       <View style={[styles.topBar, { paddingTop: insets.top }]}>
         <IconButton icon="close" label="Close camera" variant="immersive" onPress={close} />
@@ -266,8 +344,24 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
           </EmptyState>
         </View>
       ) : caption ? (
-        <View style={styles.captionWrap} pointerEvents="none">
-          <View style={styles.caption} accessibilityLiveRegion="polite">
+        <View style={styles.captionWrap} pointerEvents="box-none">
+          {idMode && captured.length > 0 ? (
+            <View style={styles.idActions}>
+              <Pressable
+                onPress={retakeLast}
+                disabled={capturing}
+                accessibilityRole="button"
+                accessibilityLabel={idStep === 'done' ? 'Retake back side' : 'Retake front side'}
+                style={styles.chip}
+              >
+                <Icon name="reset" size={18} color={immersive.text} />
+                <Text variant="label" color={immersive.text}>
+                  {idStep === 'done' ? 'Retake back' : 'Retake front'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          <View style={styles.caption} accessibilityLiveRegion="polite" pointerEvents="none">
             <Text variant="label" color={immersive.text}>
               {caption}
             </Text>
@@ -281,9 +375,7 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
             <Pressable
               onPress={review}
               accessibilityRole="button"
-              accessibilityLabel={`Review ${captured.length} captured ${
-                captured.length === 1 ? 'page' : 'pages'
-              }`}
+              accessibilityLabel={`Review ${pageCountLabel(captured.length)}`}
               style={styles.thumbBtn}
             >
               <Image source={{ uri: last.sourceUri }} style={styles.thumb} resizeMethod="resize" />
@@ -298,13 +390,17 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
 
         <Pressable
           onPress={shoot}
-          disabled={!ready || capturing}
+          disabled={shutterDisabled}
           accessibilityRole="button"
-          accessibilityLabel="Capture page"
-          accessibilityState={{ disabled: !ready || capturing, busy: capturing }}
+          accessibilityLabel={
+            idMode && idStep !== 'done' ? `Capture ${ID_STEP_LABEL[idStep]}` : 'Capture page'
+          }
+          accessibilityState={{ disabled: shutterDisabled, busy: capturing }}
           style={({ pressed }) => [styles.shutter, (pressed || capturing) && styles.shutterPressed]}
         >
-          <View style={[styles.shutterInner, !ready && styles.shutterDisabled]}>
+          <View
+            style={[styles.shutterInner, shutterDisabled && !capturing && styles.shutterDisabled]}
+          >
             {capturing ? <ActivityIndicator color={immersive.bg} /> : null}
           </View>
         </Pressable>
@@ -314,14 +410,23 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
             <Pressable
               onPress={review}
               accessibilityRole="button"
-              accessibilityLabel="Done, review pages"
-              style={styles.doneBtn}
+              accessibilityLabel={
+                !idMode
+                  ? 'Done, review pages'
+                  : idStep === 'back'
+                  ? 'Skip back side, card is single-sided'
+                  : 'Continue to review both sides'
+              }
+              style={[styles.doneBtn, idMode && idStep === 'done' && styles.continueBtn]}
             >
-              <Text variant="bodyStrong" color={immersive.text}>
-                Done
+              <Text
+                variant="bodyStrong"
+                color={idMode && idStep === 'done' ? immersive.bg : immersive.text}
+              >
+                {!idMode ? 'Done' : idStep === 'back' ? 'Skip back' : 'Continue'}
               </Text>
             </Pressable>
-          ) : (
+          ) : idMode ? null : (
             <IconButton
               icon="image"
               label="Import from gallery"
@@ -331,6 +436,22 @@ function LiveCamera({ navigation }: Pick<ScreenProps<'Camera'>, 'navigation'>) {
           )}
         </View>
       </View>
+
+      <Dialog
+        visible={confirmReplace && !replacing}
+        title="Start an ID card scan?"
+        message={`Your unfinished scan “${session?.title ?? 'Scan'}” (${pageCountLabel(
+          session?.pages.length ?? 0,
+        )}) will be discarded.`}
+        confirmLabel="Discard and continue"
+        cancelLabel="Keep scan"
+        destructive
+        onConfirm={replaceUnfinished}
+        onCancel={() => {
+          setConfirmReplace(false);
+          navigation.goBack();
+        }}
+      />
     </View>
   );
 }
@@ -358,7 +479,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: space.sm,
   },
-  captionWrap: { position: 'absolute', left: 0, right: 0, bottom: 172, alignItems: 'center' },
+  captionWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 172,
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  frameWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 230,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.lg,
+  },
+  stepPill: {
+    alignItems: 'center',
+    paddingHorizontal: space.lg,
+    paddingVertical: space.xs,
+    borderRadius: radius.lg,
+    backgroundColor: 'rgba(5,14,28,0.72)',
+  },
+  cardFrame: {
+    borderWidth: 2,
+    borderRadius: radius.lg,
+    borderColor: 'rgba(242,245,249,0.85)',
+    borderStyle: 'dashed',
+  },
+  cardFrameReady: { borderColor: immersive.detect, borderStyle: 'solid' },
+  idActions: { flexDirection: 'row', gap: space.sm },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    minHeight: 40,
+    paddingHorizontal: space.md,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(5,14,28,0.72)',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    borderColor: immersive.border,
+  },
   caption: {
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
@@ -427,4 +590,5 @@ const styles = StyleSheet.create({
   },
   shutterDisabled: { opacity: 0.4 },
   doneBtn: { minHeight: 48, justifyContent: 'center', paddingHorizontal: space.md },
+  continueBtn: { borderRadius: radius.full, backgroundColor: immersive.text },
 });

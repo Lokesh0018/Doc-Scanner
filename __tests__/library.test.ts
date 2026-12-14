@@ -1,4 +1,5 @@
 import {
+  favoriteDocs,
   filterByTitle,
   libraryReducer,
   parseLibrary,
@@ -58,5 +59,24 @@ describe('library', () => {
     expect(parseLibrary(JSON.stringify({ docs: [doc('x', { fileUri: 'content://x' })] }))).toEqual(
       [],
     );
+  });
+
+  it('persists the optional favourite flag and stays compatible with older entries', () => {
+    const docs = [doc('a', { favorite: true }), doc('b')];
+    const back = parseLibrary(serializeLibrary(docs));
+    expect(back[0]!.favorite).toBe(true);
+    expect(back[1]).not.toHaveProperty('favorite');
+    // v1 / early v2 entries have no field; junk values never star a document.
+    const raw = JSON.stringify({ docs: [doc('c'), { ...doc('d'), favorite: 'yes' }] });
+    expect(parseLibrary(raw).map(d => d.favorite)).toEqual([undefined, undefined]);
+  });
+
+  it('lists favourites newest first', () => {
+    const docs = [
+      doc('a', { favorite: true, updatedAt: 1 }),
+      doc('b', { updatedAt: 9 }),
+      doc('c', { favorite: true, updatedAt: 5 }),
+    ];
+    expect(favoriteDocs(docs).map(d => d.id)).toEqual(['c', 'a']);
   });
 });

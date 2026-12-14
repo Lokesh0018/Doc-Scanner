@@ -1,4 +1,4 @@
-import type { PageFilter, Quad, Rotation, ScanPage, ScanSession } from './types';
+import type { PageFilter, Quad, Rotation, ScanPage, ScanSession, SessionKind } from './types';
 
 /**
  * Pure, synchronous session state machine. All mutations go through `sessionReducer` so state
@@ -6,7 +6,7 @@ import type { PageFilter, Quad, Rotation, ScanPage, ScanSession } from './types'
  * in the application layer and dispatch the results here.
  */
 export type SessionAction =
-  | { type: 'session/start'; id: string; title: string; now: number }
+  | { type: 'session/start'; id: string; title: string; now: number; kind?: SessionKind }
   | { type: 'session/restore'; session: ScanSession }
   | { type: 'session/rename'; title: string }
   | { type: 'session/discard' }
@@ -33,9 +33,17 @@ const mapPage = (s: ScanSession, pageId: string, fn: (p: ScanPage) => ScanPage):
 
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   if (action.type === 'session/start') {
-    return {
-      session: { id: action.id, title: action.title, pages: [], createdAt: action.now },
+    const session: ScanSession = {
+      id: action.id,
+      title: action.title,
+      pages: [],
+      createdAt: action.now,
     };
+    // Only non-default kinds are stored, so document sessions keep their pre-ID-mode shape.
+    if (action.kind && action.kind !== 'document') {
+      session.kind = action.kind;
+    }
+    return { session };
   }
   if (action.type === 'session/restore') {
     return { session: action.session };

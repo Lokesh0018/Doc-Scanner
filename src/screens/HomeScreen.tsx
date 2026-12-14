@@ -8,8 +8,10 @@ import { Banner } from '../components/Banner';
 import { useAppUpdate } from '../app/useAppUpdate';
 import { Button } from '../components/Button';
 import { DocumentTile } from '../components/DocumentTile';
+import { Icon, type IconName } from '../components/Icon';
 import { Screen } from '../components/Screen';
 import { Text } from '../components/Text';
+import { favoriteDocs } from '../domain/library';
 import type { TabProps } from '../navigation/types';
 import { paper, radius, space } from '../theme';
 import { pageCountLabel } from '../utils/format';
@@ -25,6 +27,7 @@ const STEPS = [
 ];
 
 const RECENT = 6;
+const FAVORITES = 10;
 
 export function HomeScreen({ navigation }: TabProps<'Home'>) {
   const insets = useSafeAreaInsets();
@@ -33,6 +36,7 @@ export function HomeScreen({ navigation }: TabProps<'Home'>) {
   const gallery = useImportFromGallery();
   const pageCount = session?.pages.length ?? 0;
   const recent = docs.slice(0, RECENT);
+  const favorites = favoriteDocs(docs).slice(0, FAVORITES);
 
   const update = useAppUpdate();
 
@@ -76,6 +80,13 @@ export function HomeScreen({ navigation }: TabProps<'Home'>) {
             onPress={gallery.start}
             testID="home-import"
           />
+          <Button
+            label="Scan ID card (front & back)"
+            icon="user"
+            variant="ghost"
+            onPress={() => navigation.navigate('Camera', { mode: 'idcard' })}
+            testID="home-idcard"
+          />
         </View>
       }
     >
@@ -107,10 +118,76 @@ export function HomeScreen({ navigation }: TabProps<'Home'>) {
           />
         ) : null}
 
+        {favorites.length > 0 ? (
+          <View style={styles.section}>
+            <View style={styles.sectionHead}>
+              <Text variant="overline" color={paper.textSecondary} accessibilityRole="header">
+                Favourites
+              </Text>
+              <Pressable
+                onPress={() => navigation.navigate('Documents', { scope: 'favorites' })}
+                accessibilityRole="link"
+                accessibilityLabel="See all favourites"
+                hitSlop={12}
+              >
+                <Text variant="label" color={paper.accentText}>
+                  See all
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.recentRow}
+            >
+              {favorites.map(d => (
+                <DocumentTile
+                  key={d.id}
+                  doc={d}
+                  width={112}
+                  onPress={() => navigation.navigate('DocumentDetail', { id: d.id })}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        <View style={styles.section}>
+          <Text variant="overline" color={paper.textSecondary} accessibilityRole="header">
+            Tools
+          </Text>
+          <View style={styles.tools}>
+            {(
+              [
+                ['qr', 'Scan QR', () => navigation.navigate('QrScanner')],
+                ['qr', 'Create QR', () => navigation.navigate('QrGenerator')],
+                ['signature', 'Signatures', () => navigation.navigate('Signatures')],
+                ['merge', 'Merge PDFs', () => navigation.navigate('PdfMerge')],
+              ] as [IconName, string, () => void][]
+            ).map(([icon, label, onPress]) => (
+              <Pressable
+                key={label}
+                onPress={onPress}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                android_ripple={{ color: paper.ripple }}
+                style={styles.tool}
+              >
+                <View style={styles.toolIcon}>
+                  <Icon name={icon} size={22} color={paper.accentText} />
+                </View>
+                <Text variant="caption" color={paper.textPrimary} align="center" numberOfLines={1}>
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
         {recent.length > 0 ? (
           <View style={styles.section}>
             <View style={styles.sectionHead}>
-              <Text variant="overline" color={paper.textSecondary}>
+              <Text variant="overline" color={paper.textSecondary} accessibilityRole="header">
                 Recent
               </Text>
               <Pressable
@@ -178,6 +255,26 @@ const styles = StyleSheet.create({
   brandText: { flex: 1, gap: 2 },
   content: { gap: space.xxl, paddingTop: space.sm },
   section: { gap: space.lg },
+  tools: { flexDirection: 'row', gap: space.sm },
+  tool: {
+    flex: 1,
+    alignItems: 'center',
+    gap: space.xs,
+    paddingVertical: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: paper.surface,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    borderColor: paper.border,
+    overflow: 'hidden',
+  },
+  toolIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: paper.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   recentRow: { gap: space.md, paddingRight: space.xl },
   step: { flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' },

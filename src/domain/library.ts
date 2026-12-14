@@ -32,6 +32,8 @@ export type LibraryDoc = {
   remoteVersionId?: string;
   sha256?: string;
   syncError?: string;
+  /** Starred (Favourites). Synced to the user's other devices when signed in. */
+  favorite?: boolean;
 };
 
 export type LibraryState = { docs: LibraryDoc[] };
@@ -72,14 +74,19 @@ export const filterByTitle = (docs: LibraryDoc[], q: string) => {
   return needle ? docs.filter(d => d.title.toLocaleLowerCase().includes(needle)) : docs;
 };
 
-export type Scope = 'all' | 'phone' | 'cloud';
-/** "On this phone" = has a local file; "In cloud" = known to the server. */
+export type Scope = 'all' | 'favorites' | 'phone' | 'cloud';
+/** "On this phone" = has a local file; "In cloud" = known to the server; "Favourites" = starred. */
 export const filterByScope = (docs: LibraryDoc[], scope: Scope) =>
   scope === 'phone'
     ? docs.filter(d => !!d.fileUri)
     : scope === 'cloud'
     ? docs.filter(d => !!d.remoteId)
+    : scope === 'favorites'
+    ? docs.filter(d => !!d.favorite)
     : docs;
+
+/** Starred documents, most recently changed first. */
+export const favoriteDocs = (docs: LibraryDoc[]) => sortedDocs(docs.filter(d => !!d.favorite));
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const STATES: SyncState[] = ['local', 'pending', 'synced', 'cloud', 'error'];
@@ -130,6 +137,8 @@ export function parseLibrary(raw: string | null | undefined): LibraryDoc[] {
         remoteVersionId: typeof d.remoteVersionId === 'string' ? d.remoteVersionId : undefined,
         sha256: typeof d.sha256 === 'string' ? d.sha256 : undefined,
         syncError: typeof d.syncError === 'string' ? d.syncError : undefined,
+        // Optional (added after v2 shipped): absent or anything but `true` means not starred.
+        ...(d.favorite === true ? { favorite: true } : {}),
       });
     }
     return out;

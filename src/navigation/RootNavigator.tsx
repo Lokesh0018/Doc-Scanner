@@ -18,7 +18,18 @@ import { ExportSuccessScreen } from '../screens/ExportSuccessScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { ImportReviewScreen } from '../screens/ImportReviewScreen';
 import { PagesScreen } from '../screens/PagesScreen';
+import { PdfCompressScreen } from '../screens/PdfCompressScreen';
+import { PdfSignScreen } from '../screens/PdfSignScreen';
+import { SignatureCaptureScreen } from '../screens/SignatureCaptureScreen';
+import { SignatureEditorScreen } from '../screens/SignatureEditorScreen';
+import { SignaturesScreen } from '../screens/SignaturesScreen';
+import { PdfMergeScreen } from '../screens/PdfMergeScreen';
+import { PdfPagesScreen } from '../screens/PdfPagesScreen';
 import { PdfPreviewScreen } from '../screens/PdfPreviewScreen';
+import { PdfViewerScreen } from '../screens/PdfViewerScreen';
+import { QrGeneratorScreen } from '../screens/QrGeneratorScreen';
+import { QrHistoryScreen } from '../screens/QrHistoryScreen';
+import { QrScannerScreen } from '../screens/QrScannerScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { fonts, immersive, paper } from '../theme';
 import type { RootStackParamList, TabParamList } from './types';
@@ -139,6 +150,22 @@ export function RootNavigator() {
         />
         <Stack.Screen name="DocumentDetail" component={DocumentDetailScreen} />
         <Stack.Screen
+          name="PdfViewer"
+          component={PdfViewerScreen}
+          options={{ animation: 'fade', contentStyle: { backgroundColor: immersive.bg } }}
+        />
+        <Stack.Screen name="PdfMerge" component={PdfMergeScreen} />
+        <Stack.Screen name="PdfPages" component={PdfPagesScreen} />
+        <Stack.Screen name="PdfCompress" component={PdfCompressScreen} />
+        <Stack.Screen name="PdfSign" component={PdfSignScreen} />
+        <Stack.Screen name="Signatures" component={SignaturesScreen} />
+        <Stack.Screen
+          name="SignatureCapture"
+          component={SignatureCaptureScreen}
+          options={{ animation: 'fade', contentStyle: { backgroundColor: immersive.bg } }}
+        />
+        <Stack.Screen name="SignatureEditor" component={SignatureEditorScreen} />
+        <Stack.Screen
           name="Connect"
           component={ConnectScreen}
           options={{ animation: 'slide_from_bottom' }}
@@ -146,6 +173,13 @@ export function RootNavigator() {
         <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
         <Stack.Screen name="CloudDevices" component={CloudDevicesScreen} />
         <Stack.Screen name="AddDevice" component={AddDeviceScreen} />
+        <Stack.Screen
+          name="QrScanner"
+          component={QrScannerScreen}
+          options={{ animation: 'fade', contentStyle: { backgroundColor: immersive.bg } }}
+        />
+        <Stack.Screen name="QrGenerator" component={QrGeneratorScreen} />
+        <Stack.Screen name="QrHistory" component={QrHistoryScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );

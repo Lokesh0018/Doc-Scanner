@@ -48,10 +48,11 @@ export const QUALITY_OPTIONS: { value: ExportQuality; label: string }[] = [
   { value: 'small', label: 'Small' },
 ];
 
-export const layoutSummary = (l: PdfLayoutOptions) =>
+export const layoutSummary = (l: PdfLayoutOptions, idCard = false) =>
   [
+    idCard ? 'ID card' : null,
     PAGE_SIZE_OPTIONS.find(o => o.value === l.pageSize)?.label,
-    l.pageSize === 'ORIGINAL'
+    l.pageSize === 'ORIGINAL' || idCard
       ? null
       : ORIENTATION_OPTIONS.find(o => o.value === l.orientation)?.label,
     QUALITY_OPTIONS.find(o => o.value === l.quality)?.label,
@@ -67,7 +68,7 @@ type State =
 
 /** Renders the ACTUAL generated PDF with the platform PdfRenderer — not the source images. */
 export function PdfPreviewScreen({ navigation }: ScreenProps<'PdfPreview'>) {
-  const { buildPdf, layout: pdfLayout, setLayout, session } = useSession();
+  const { buildPdf, layout: pdfLayout, setLayout, session, idCardLayout } = useSession();
   const [state, setState] = useState<State>({ kind: 'building', done: 0, total: 0 });
   const jobRef = useRef<ComposeJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -141,18 +142,23 @@ export function PdfPreviewScreen({ navigation }: ScreenProps<'PdfPreview'>) {
       <Pressable
         onPress={() => setSetupOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel={`Page setup: ${layoutSummary(pdfLayout)}`}
+        accessibilityLabel={`Page setup: ${layoutSummary(pdfLayout, idCardLayout)}`}
         accessibilityHint="Change page size, orientation and quality"
         style={styles.setup}
       >
         <Icon name="sliders" size={20} color={paper.textSecondary} />
         <Text variant="label" style={styles.flex}>
-          {layoutSummary(pdfLayout)}
+          {layoutSummary(pdfLayout, idCardLayout)}
         </Text>
         <Text variant="label" color={paper.accentText}>
           Change
         </Text>
       </Pressable>
+      {idCardLayout ? (
+        <Text variant="caption" color={paper.textSecondary} style={styles.idNote}>
+          {ID_CARD_LAYOUT_NOTE}
+        </Text>
+      ) : null}
 
       {state.kind === 'building' ? (
         <View style={styles.center} accessibilityLiveRegion="polite">
@@ -228,6 +234,7 @@ export function PdfPreviewScreen({ navigation }: ScreenProps<'PdfPreview'>) {
       <BottomSheet visible={setupOpen} onClose={() => setSetupOpen(false)} title="Page setup">
         <PageSetupForm
           value={pdfLayout}
+          idCard={idCardLayout}
           onChange={next => {
             setLayout(next);
           }}
@@ -240,12 +247,19 @@ export function PdfPreviewScreen({ navigation }: ScreenProps<'PdfPreview'>) {
   );
 }
 
+/** Shown wherever page setup can be changed while the ID card layout is active. */
+export const ID_CARD_LAYOUT_NOTE =
+  'The card is placed on one page at real size (85.6 × 54 mm), front above back. Print at 100 % (“Actual size”) to get true-size copies.';
+
 export function PageSetupForm({
   value,
   onChange,
+  idCard = false,
 }: {
   value: PdfLayoutOptions;
   onChange: (v: PdfLayoutOptions) => void;
+  /** ID card layout: the sheet is always portrait, so orientation is not offered. */
+  idCard?: boolean;
 }) {
   return (
     <View style={styles.form}>
@@ -260,7 +274,7 @@ export function PageSetupForm({
           onChange={pageSize => onChange({ ...value, pageSize })}
         />
       </View>
-      {value.pageSize !== 'ORIGINAL' ? (
+      {value.pageSize !== 'ORIGINAL' && !idCard ? (
         <View style={styles.field}>
           <Text variant="overline" color={paper.textTertiary}>
             Orientation
@@ -355,6 +369,7 @@ const styles = StyleSheet.create({
   },
   progressFill: { height: 4, backgroundColor: paper.accent },
   errorBox: { paddingTop: space.lg },
+  idNote: { paddingTop: space.sm, paddingHorizontal: space.xs },
   list: { paddingVertical: space.lg, gap: space.lg },
   page: {
     backgroundColor: paper.surface,

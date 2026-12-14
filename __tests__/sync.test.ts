@@ -4,9 +4,11 @@ import {
   backoffMs,
   detachFromCloud,
   enqueue,
+  favoriteToSend,
   mergeRemote,
   normalizeServerUrl,
   parsePairingQr,
+  revisionAfterFavorite,
   uuidv7,
   type OutboxOp,
   type RemoteDoc,
@@ -291,5 +293,110 @@ describe('detachFromCloud', () => {
   it('makes detached documents count as only-on-this-phone (eligible for Upload all)', () => {
     const out = detachFromCloud([local('a'), local('b', { sync: 'local', remoteId: undefined })]);
     expect(out.filter(d => d.fileUri && !d.remoteId && d.sync === 'local')).toHaveLength(2);
+  });
+});
+
+describe('favourites', () => {
+  const fav = (docId: string, favorite: boolean): OutboxOp => ({
+    opId: uuidv7(),
+    type: 'favorite',
+    docId,
+    favorite,
+    attempts: 0,
+  });
+
+  it('takes the star from the server for docs without pending ops', () => {
+    const r = mergeRemote([local('a')], [remote('r-a', { favorite: true })], new Set());
+    expect(r.docs[0]!.favorite).toBe(true);
+    const off = mergeRemote(
+      [local('a', { favorite: true })],
+      [remote('r-a', { favorite: false })],
+      new Set(),
+    );
+    expect(off.docs[0]!.favorite).toBe(false);
+  });
+
+  it('keeps a pending local star (same rule as renames)', () => {
+    const r = mergeRemote(
+      [local('a', { favorite: true })],
+      [remote('r-a', { favorite: false })],
+      new Set(['a']),
+    );
+    expect(r.docs[0]!.favorite).toBe(true);
+  });
+
+  it('keeps the local star when an older server sends no favourite field', () => {
+    const r = mergeRemote([local('a', { favorite: true })], [remote('r-a')], new Set());
+    expect(r.docs[0]!.favorite).toBe(true);
+  });
+
+  it('brings starred documents from other devices in as favourites', () => {
+    const r = mergeRemote([], [remote('L1', { favorite: true }), remote('L2')], new Set());
+    expect(r.docs.find(d => d.id === 'L1')!.favorite).toBe(true);
+    expect(r.docs.find(d => d.id === 'L2')!.favorite).toBeUndefined();
+  });
+
+  it('collapses repeated stars of a doc to the last one', () => {
+    let q: OutboxOp[] = [];
+    q = enqueue(q, fav('a', true));
+    q = enqueue(q, fav('b', true));
+    q = enqueue(q, fav('a', false));
+    expect(q.map(o => [o.docId, o.type === 'favorite' && o.favorite])).toEqual([
+      ['b', true],
+      ['a', false],
+    ]);
+  });
+
+  it('does not queue a star behind an upload (the upload sends it) or a delete', () => {
+    const up: OutboxOp = { opId: '1', type: 'upload', docId: 'a', attempts: 0 };
+    expect(enqueue([up], fav('a', true))).toEqual([up]);
+    const del: OutboxOp = {
+      opId: '2',
+      type: 'delete',
+      docId: 'b',
+      remoteId: 'r-b',
+      revision: 3,
+      attempts: 0,
+    };
+    expect(enqueue([del], fav('b', true))).toEqual([del]);
+  });
+
+  it('drops a queued star when the doc is deleted', () => {
+    const q = enqueue([fav('a', true), fav('b', true)], {
+      opId: '3',
+      type: 'delete',
+      docId: 'a',
+      remoteId: 'r-a',
+      revision: 4,
+      attempts: 0,
+    });
+    expect(q.map(o => `${o.type}:${o.docId}`)).toEqual(['favorite:b', 'delete:a']);
+  });
+
+  it('keeps stars and renames of the same doc independent', () => {
+    const rename: OutboxOp = { opId: '4', type: 'rename', docId: 'a', title: 'X', attempts: 0 };
+    const q = enqueue(enqueue([rename], fav('a', true)), fav('a', false));
+    expect(q.map(o => o.type)).toEqual(['rename', 'favorite']);
+  });
+
+  it('sends the star after an upload only when the server differs', () => {
+    expect(favoriteToSend(true, false)).toBe(true);
+    expect(favoriteToSend(true, undefined)).toBe(true);
+    expect(favoriteToSend(undefined, false)).toBeNull();
+    expect(favoriteToSend(false, true)).toBe(false);
+    expect(favoriteToSend(true, true)).toBeNull();
+  });
+
+  it('adopts the new revision only when nothing else changed the doc meanwhile', () => {
+    expect(revisionAfterFavorite(4, 5)).toBe(5); // our star
+    expect(revisionAfterFavorite(4, 4)).toBe(4); // already starred: no bump
+    expect(revisionAfterFavorite(4, 7)).toBe(4); // renamed elsewhere: let If-Match catch it
+    expect(revisionAfterFavorite(undefined, 2)).toBeUndefined();
+  });
+
+  it('filters the library by favourites; detaching keeps local stars', () => {
+    const docs = [local('a', { favorite: true }), local('b')];
+    expect(filterByScope(docs, 'favorites').map(d => d.id)).toEqual(['a']);
+    expect(detachFromCloud(docs).find(d => d.id === 'a')!.favorite).toBe(true);
   });
 });

@@ -14,6 +14,8 @@ export type RemoteDoc = {
   kind: 'pdf' | 'image';
   revision: number;
   pageCount: number | null;
+  /** Absent from servers older than migration 003_favorites. */
+  favorite?: boolean;
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -27,12 +29,33 @@ export type RemoteDoc = {
 };
 
 export type OutboxOp =
-  | { opId: string; type: 'upload'; docId: string; attempts: number; lastError?: string }
+  | {
+      opId: string;
+      type: 'upload';
+      docId: string;
+      attempts: number;
+      lastError?: string;
+      /**
+       * New content for a document that is already in the cloud (PDF tools "Save as new version"):
+       * uploaded with POST /documents/:id/versions + If-Match instead of creating a document.
+       * `baseTitle` = title when the edit was saved, to tell a later local rename from a remote one.
+       */
+      newVersion?: boolean;
+      baseTitle?: string;
+    }
   | {
       opId: string;
       type: 'rename';
       docId: string;
       title: string;
+      attempts: number;
+      lastError?: string;
+    }
+  | {
+      opId: string;
+      type: 'favorite';
+      docId: string;
+      favorite: boolean;
       attempts: number;
       lastError?: string;
     }
@@ -127,19 +150,21 @@ export function mergeRemote(
         remoteRevision: r.revision,
         remoteVersionId: r.current.id,
         sha256: r.current.sha256,
+        ...(r.favorite ? { favorite: true } : {}),
       });
       continue;
     }
 
     const i = index.get(mine.id)!;
     if (pendingIds.has(mine.id)) {
-      // Keep the pending local edit; only learn the newer revision for the eventual If-Match.
+      // Keep the pending local edit (title, star); the server decides when the op is sent.
       continue;
     }
     const contentChanged = mine.sha256 !== r.current.sha256;
     const next: LibraryDoc = {
       ...mine,
       title: r.title,
+      favorite: r.favorite ?? mine.favorite,
       remoteRevision: r.revision,
       remoteVersionId: r.current.id,
       pageCount: r.pageCount ?? mine.pageCount,
@@ -166,6 +191,32 @@ export function mergeRemote(
   return { docs: out.filter((_, i) => !removed.has(i)), effects };
 }
 
+/**
+ * After an upload is confirmed: the star value to send, or null when the server already agrees.
+ * A brand-new document is never starred on the server, so this sends `true` for starred ones.
+ */
+export function favoriteToSend(
+  local: boolean | undefined,
+  server: boolean | undefined,
+): boolean | null {
+  return !!local === !!server ? null : !!local;
+}
+
+/**
+ * Revision to remember after a star was accepted. A star bumps the revision by at most one; a
+ * bigger jump means someone else changed the document meanwhile, so the known revision is kept
+ * and a queued rename/delete is checked by the server (409) instead of overwriting their change.
+ */
+export function revisionAfterFavorite(
+  known: number | undefined,
+  returned: number,
+): number | undefined {
+  if (known == null) {
+    return known;
+  }
+  return returned === known || returned === known + 1 ? returned : known;
+}
+
 /** Exponential backoff with cap, for failed ops (attempts = previous failures). */
 export const backoffMs = (attempts: number) =>
   Math.min(5 * 60_000, 2000 * 2 ** Math.max(0, attempts - 1));
@@ -180,10 +231,26 @@ export function enqueue(outbox: OutboxOp[], op: OutboxOp): OutboxOp[] {
     return [...outbox.filter(o => !(o.type === 'rename' && o.docId === op.docId)), op];
   }
   if (op.type === 'delete') {
-    // Deleting makes queued uploads/renames of that doc pointless.
+    // Deleting makes queued uploads/renames/stars of that doc pointless.
     return [...outbox.filter(o => o.docId !== op.docId), op];
   }
-  if (outbox.some(o => o.type === 'upload' && o.docId === op.docId)) {
+  if (op.type === 'favorite') {
+    // A queued upload sends the star itself; a queued delete makes it pointless.
+    if (outbox.some(o => (o.type === 'upload' || o.type === 'delete') && o.docId === op.docId)) {
+      return outbox;
+    }
+    // Only the latest star state matters.
+    return [...outbox.filter(o => !(o.type === 'favorite' && o.docId === op.docId)), op];
+  }
+  const queued = outbox.find(o => o.type === 'upload' && o.docId === op.docId);
+  if (queued) {
+    // One upload per document: it reads the current file when it runs. A later "new version"
+    // request marks a queued plain upload so it goes through the versions endpoint.
+    if (op.newVersion && queued.type === 'upload' && !queued.newVersion) {
+      return outbox.map(o =>
+        o === queued ? { ...queued, newVersion: true, baseTitle: op.baseTitle } : o,
+      );
+    }
     return outbox;
   }
   return [...outbox, op];

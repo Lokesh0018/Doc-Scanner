@@ -106,7 +106,7 @@ export function DocumentTile({ doc, width, onPress, showSync }: Props) {
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${doc.title}, ${docMeta(doc)}${
+      accessibilityLabel={`${doc.title}, ${docMeta(doc)}${doc.favorite ? ', favourite' : ''}${
         showSync ? `, ${BADGE[doc.sync].label}` : ''
       }`}
       android_ripple={{ color: paper.ripple }}
@@ -130,6 +130,11 @@ export function DocumentTile({ doc, width, onPress, showSync }: Props) {
         ) : (
           <ActivityIndicator color={paper.textSecondary} />
         )}
+        {doc.favorite ? (
+          <View style={styles.starSpot}>
+            <Icon name="star" size={14} color={paper.star} fill={paper.star} strokeWidth={2} />
+          </View>
+        ) : null}
         {showSync ? (
           <View style={styles.badgeSpot}>
             <SyncBadge state={doc.sync} compact />
@@ -169,4 +174,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   badgeSpot: { position: 'absolute', top: 6, right: 6 },
+  starSpot: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    padding: 3,
+    borderRadius: radius.full,
+    backgroundColor: paper.surface,
+  },
 });
