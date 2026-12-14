@@ -28,37 +28,10 @@ export async function runHousekeeping(db: Db, store: EncryptedStore): Promise<Ho
       LIMIT 500`,
   );
   for (const { id } of due) {
-    const keys = await tx(db, async t => {
-      const [docs] = await t.query<Row[]>('SELECT * FROM documents WHERE id = ? FOR UPDATE', [id]);
-      const d = docs[0];
-      if (!d?.deleted_at) {
-        return []; // restored meanwhile
-      }
-      const [vers] = await t.query<Row[]>("SELECT * FROM document_versions WHERE document_id = ? AND status <> 'purged' FOR UPDATE", [id]);
-      const freed = vers.filter(v => v.status === 'committed').reduce((n, v) => n + Number(v.byte_size), 0);
-      await t.query(
-        "UPDATE document_versions SET status = 'purged', storage_key = NULL, thumb_storage_key = NULL, bytes_received = 0 WHERE document_id = ? AND status <> 'purged'",
-        [id],
-      );
-      await t.query('UPDATE workspaces SET storage_used = GREATEST(CAST(storage_used AS SIGNED) - ?, 0) WHERE id = ?', [freed, d.workspace_id]);
-      await t.query('UPDATE documents SET revision = revision + 1 WHERE id = ?', [id]);
-      await t.query('INSERT INTO sync_events (workspace_id, document_id, type, revision, device_id) VALUES (?, ?, ?, ?, NULL)', [
-        d.workspace_id,
-        id,
-        'purged',
-        Number(d.revision) + 1,
-      ]);
+    const r = await purgeDocument(db, store, id as Buffer);
+    if (r) {
       report.purgedDocuments += 1;
-      report.freedBytes += freed;
-      return vers.map(v => ({ keys: [keyOf(v.storage_key), keyOf(v.thumb_storage_key)], part: `${binToUuid(v.id as Buffer)}.part` }));
-    });
-    for (const v of keys) {
-      for (const k of v.keys) {
-        if (k) {
-          await store.remove(k).catch(() => {});
-        }
-      }
-      await store.removeTmp(v.part).catch(() => {});
+      report.freedBytes += r.freedBytes;
     }
   }
 
@@ -116,4 +89,54 @@ export function scheduleHousekeeping(db: Db, store: EncryptedStore, log: (m: str
   };
   setTimeout(run, 60_000).unref();
   setInterval(run, 6 * 60 * 60_000).unref();
+}
+
+/**
+ * Permanently destroys a soft-deleted document's files (every version and thumbnail), frees its quota and
+ * emits a 'purged' sync event. The row stays as a tombstone so other devices learn about it. Returns null
+ * when the document isn't deleted (e.g. restored meanwhile) or was already purged.
+ */
+export async function purgeDocument(db: Db, store: EncryptedStore, id: Buffer, device: Buffer | null = null): Promise<{ freedBytes: number } | null> {
+  const result = await tx(db, async t => {
+    const [docs] = await t.query<Row[]>('SELECT * FROM documents WHERE id = ? FOR UPDATE', [id]);
+    const d = docs[0];
+    if (!d?.deleted_at) {
+      return null;
+    }
+    const [vers] = await t.query<Row[]>("SELECT * FROM document_versions WHERE document_id = ? AND status <> 'purged' FOR UPDATE", [id]);
+    if (!vers.length) {
+      return null;
+    }
+    const freed = vers.filter(v => v.status === 'committed').reduce((n, v) => n + Number(v.byte_size), 0);
+    await t.query(
+      "UPDATE document_versions SET status = 'purged', storage_key = NULL, thumb_storage_key = NULL, bytes_received = 0 WHERE document_id = ? AND status <> 'purged'",
+      [id],
+    );
+    await t.query('UPDATE workspaces SET storage_used = GREATEST(CAST(storage_used AS SIGNED) - ?, 0) WHERE id = ?', [freed, d.workspace_id]);
+    await t.query('UPDATE documents SET revision = revision + 1 WHERE id = ?', [id]);
+    await t.query('INSERT INTO sync_events (workspace_id, document_id, type, revision, device_id) VALUES (?, ?, ?, ?, ?)', [
+      d.workspace_id,
+      id,
+      'purged',
+      Number(d.revision) + 1,
+      device,
+    ]);
+    return {
+      freedBytes: freed,
+      files: vers.map(v => ({ keys: [keyOf(v.storage_key), keyOf(v.thumb_storage_key)], part: `${binToUuid(v.id as Buffer)}.part` })),
+    };
+  });
+  if (!result) {
+    return null;
+  }
+  // Files go only after the database no longer references them.
+  for (const v of result.files) {
+    for (const k of v.keys) {
+      if (k) {
+        await store.remove(k).catch(() => {});
+      }
+    }
+    await store.removeTmp(v.part).catch(() => {});
+  }
+  return { freedBytes: result.freedBytes };
 }

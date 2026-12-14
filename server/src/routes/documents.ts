@@ -1,4 +1,4 @@
-import { RESTORE_DAYS } from '../housekeeping.js';
+import { purgeDocument, RESTORE_DAYS } from '../housekeeping.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { open, rm, stat, truncate } from 'node:fs/promises';
@@ -79,6 +79,7 @@ function docJson(d: Row, v?: Row | null) {
     kind: d.kind as 'pdf' | 'image',
     revision: Number(d.revision),
     pageCount: d.page_count == null ? null : Number(d.page_count),
+    favorite: Number(d.favorite ?? 0) === 1,
     originDeviceId: binToUuid(d.origin_device),
     deletedAt: d.deleted_at ?? null,
     createdAt: d.created_at,
@@ -160,6 +161,9 @@ const versionInput = z.object({
   pageCount: z.number().int().min(1).max(10000).optional(),
 });
 
+/** A deleted document whose files still exist (not yet purged). */
+const NOT_PURGED = "EXISTS (SELECT 1 FROM document_versions pv WHERE pv.document_id = d.id AND pv.status <> 'purged')";
+
 export function documentRoutes(deps: Deps): Router {
   const r = Router();
   r.use(requireDevice(deps));
@@ -193,13 +197,18 @@ export function documentRoutes(deps: Deps): Router {
         kind: z.enum(['pdf', 'image']).optional(),
         deleted: z.enum(['0', '1']).default('0'),
         q: z.string().trim().max(160).optional(),
+        favorite: z.enum(['0', '1']).optional(),
       })
       .parse(req.query);
-    const where = ['d.workspace_id = ?', q.deleted === '1' ? `d.deleted_at IS NOT NULL AND d.deleted_at > CURRENT_TIMESTAMP(3) - INTERVAL ${RESTORE_DAYS} DAY` : 'd.deleted_at IS NULL'];
+    const where = ['d.workspace_id = ?', q.deleted === '1' ? `d.deleted_at IS NOT NULL AND d.deleted_at > CURRENT_TIMESTAMP(3) - INTERVAL ${RESTORE_DAYS} DAY AND ${NOT_PURGED}` : 'd.deleted_at IS NULL'];
     const args: unknown[] = [me.workspaceBin];
     if (q.kind) {
       where.push('d.kind = ?');
       args.push(q.kind);
+    }
+    if (q.favorite) {
+      where.push('d.favorite = ?');
+      args.push(q.favorite === '1' ? 1 : 0);
     }
     if (q.q) {
       // Titles only — no content search by design.
@@ -299,6 +308,24 @@ export function documentRoutes(deps: Deps): Router {
     res.json({ document: docJson(d, await currentVersion(deps.db, d)) });
   });
 
+  // A star is idempotent and never conflicts with renames, so no If-Match. The revision and
+  // the sync feed move only when the value actually changes.
+  r.put('/documents/:id/favorite', async (req, res) => {
+    const me = deviceOf(res);
+    const id = idParam(req, 'id');
+    const { favorite } = z.object({ favorite: z.boolean() }).parse(req.body);
+    const d = await tx(deps.db, async t => {
+      const cur = await loadDoc(t, me.workspaceBin, id, true);
+      if ((Number(cur.favorite) === 1) !== favorite) {
+        await t.query('UPDATE documents SET favorite = ?, revision = revision + 1 WHERE id = ?', [favorite ? 1 : 0, cur.id]);
+        await event(t, me.workspaceBin, cur.id, 'updated', Number(cur.revision) + 1, me.idBin);
+        return loadDoc(t, me.workspaceBin, id);
+      }
+      return cur;
+    });
+    res.json({ document: docJson(d, await currentVersion(deps.db, d)) });
+  });
+
   r.delete('/documents/:id', async (req, res) => {
     const me = deviceOf(res);
     const id = idParam(req, 'id');
@@ -326,7 +353,10 @@ export function documentRoutes(deps: Deps): Router {
     const id = idParam(req, 'id');
     const d = await tx(deps.db, async t => {
       const cur = await loadDoc(t, me.workspaceBin, id, true);
-      if (cur.deleted_at && Date.now() - new Date(cur.deleted_at as string).getTime() > RESTORE_DAYS * 86_400_000) {
+      const [live] = cur.deleted_at
+        ? await t.query<Row[]>("SELECT 1 FROM document_versions WHERE document_id = ? AND status <> 'purged' LIMIT 1", [cur.id])
+        : [[{}] as Row[]];
+      if (cur.deleted_at && (!live.length || Date.now() - new Date(cur.deleted_at as string).getTime() > RESTORE_DAYS * 86_400_000)) {
         throw new AppError(410, 'GONE', `Deleted documents can only be restored within ${RESTORE_DAYS} days.`);
       }
       if (cur.deleted_at) {
@@ -336,6 +366,39 @@ export function documentRoutes(deps: Deps): Router {
       return loadDoc(t, me.workspaceBin, id);
     });
     res.json({ document: docJson(d, await currentVersion(deps.db, d)) });
+  });
+
+  /** "Delete forever" from Recently deleted: only already-deleted documents; destroys the files now. */
+  r.delete('/documents/:id/permanent', async (req, res) => {
+    const me = deviceOf(res);
+    const id = idParam(req, 'id');
+    const d = await loadDoc(deps.db, me.workspaceBin, id); // 404 for other workspaces
+    if (!d.deleted_at) {
+      throw new AppError(409, 'NOT_DELETED', 'Move the document to Recently deleted first.');
+    }
+    await purgeDocument(deps.db, deps.store, d.id as Buffer, me.idBin);
+    await audit(deps.db, deps, req, 'doc.purge', { workspace: me.workspaceBin, device: me.idBin });
+    res.status(204).end();
+  });
+
+  /** "Empty" Recently deleted: purges every deleted document of this workspace. */
+  r.post('/documents/purge-deleted', async (req, res) => {
+    const me = deviceOf(res);
+    const [rows] = await deps.db.query<Row[]>(
+      `SELECT d.id FROM documents d WHERE d.workspace_id = ? AND d.deleted_at IS NOT NULL AND ${NOT_PURGED} LIMIT 1000`,
+      [me.workspaceBin],
+    );
+    let purged = 0;
+    let freedBytes = 0;
+    for (const { id } of rows) {
+      const r = await purgeDocument(deps.db, deps.store, id as Buffer, me.idBin);
+      if (r) {
+        purged += 1;
+        freedBytes += r.freedBytes;
+      }
+    }
+    await audit(deps.db, deps, req, 'doc.purge_all', { workspace: me.workspaceBin, device: me.idBin, detail: { purged } });
+    res.json({ purged, freedBytes });
   });
 
   r.post('/documents/:id/versions', async (req, res) => {

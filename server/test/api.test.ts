@@ -371,6 +371,50 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
     expect(after.body.events).toEqual([]);
   });
 
+  it('stars and unstars a document without If-Match, idempotently, and syncs it', async () => {
+    const before = await request(app).get(`/api/documents/${docId}`).set(bearer(android));
+    expect(before.body.document.favorite).toBe(false);
+    const rev = before.body.document.revision as number;
+    const feed0 = await request(app).get('/api/sync/changes?cursor=0&limit=500').set(bearer(android));
+    const cursor = feed0.body.nextCursor as number;
+
+    const star = await request(app).put(`/api/documents/${docId}/favorite`).set(bearer(android)).send({ favorite: true });
+    expect(star.status).toBe(200);
+    expect(star.body.document.favorite).toBe(true);
+    expect(star.body.document.revision).toBe(rev + 1);
+    expect(star.body.document.title).toBe('Lease 2026');
+
+    // Same value again: no revision bump, no extra event.
+    const again = await request(app).put(`/api/documents/${docId}/favorite`).set(bearer(android)).send({ favorite: true });
+    expect(again.status).toBe(200);
+    expect(again.body.document.revision).toBe(rev + 1);
+
+    const feed = await request(app).get(`/api/sync/changes?cursor=${cursor}`).set(bearer(android));
+    const evts = (feed.body.events as { type: string; documentId: string; revision: number }[]).filter(e => e.documentId === docId);
+    expect(evts.map(e => e.type)).toEqual(['updated']);
+    expect(evts[0]!.revision).toBe(rev + 1);
+    expect(feed.body.documents[docId].favorite).toBe(true);
+
+    const favs = await request(app).get('/api/documents?favorite=1').set(bearer(android));
+    expect((favs.body.items as { id: string; favorite: boolean }[]).map(i => i.id)).toEqual([docId]);
+    const notFavs = await request(app).get('/api/documents?favorite=0').set(bearer(android));
+    expect((notFavs.body.items as { id: string }[]).some(i => i.id === docId)).toBe(false);
+
+    const bad = await request(app).put(`/api/documents/${docId}/favorite`).set(bearer(android)).send({ favorite: 'yes' });
+    expect(bad.status).toBe(400);
+
+    const unstar = await request(app).put(`/api/documents/${docId}/favorite`).set(bearer(android)).send({ favorite: false });
+    expect(unstar.body.document.favorite).toBe(false);
+    expect(unstar.body.document.revision).toBe(rev + 2);
+    const favs2 = await request(app).get('/api/documents?favorite=1').set(bearer(android));
+    expect(favs2.body.items).toEqual([]);
+    const feed2 = await request(app).get(`/api/sync/changes?cursor=${cursor}`).set(bearer(android));
+    expect((feed2.body.events as { type: string; documentId: string }[]).filter(e => e.documentId === docId).map(e => e.type)).toEqual(['updated', 'updated']);
+    expect(feed2.body.documents[docId].favorite).toBe(false);
+
+    expect((await request(app).put(`/api/documents/${uuidv7()}/favorite`).set(bearer(android)).send({ favorite: true })).status).toBe(404);
+  });
+
   it('soft-deletes with If-Match, hides from the list, and restores', async () => {
     const d = await request(app).get(`/api/documents/${docId}`).set(bearer(android));
     const del = await request(app).delete(`/api/documents/${docId}`).set(bearer(android)).set('If-Match', String(d.body.document.revision));
@@ -417,6 +461,45 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
     expect((feed.body.events as { type: string; documentId: string }[]).some(e => e.documentId === id && e.type === 'purged')).toBe(true);
     // Idempotent.
     expect((await runHousekeeping(db, store)).purgedDocuments).toBe(0);
+  });
+
+  it('deletes forever from Recently deleted, and empties it', async () => {
+    const make = async (title: string) => {
+      const id = uuidv7();
+      const vid = uuidv7();
+      const file = fakePdf(3000);
+      await request(app).post('/api/documents').set(bearer(android))
+        .send({ id, title, kind: 'pdf', version: { id: vid, mimeType: 'application/pdf', byteSize: file.length, sha256: sha(file) } });
+      await request(app).put(`/api/documents/${id}/versions/${vid}/content`).set(bearer(android))
+        .set('Content-Type', 'application/octet-stream').set('Content-Range', `bytes 0-${file.length - 1}/${file.length}`).send(file);
+      return { id, size: file.length };
+    };
+    const blobs = async (id: string) => (await readdir(dir, { recursive: true })).filter(f => String(f).includes(id) && String(f).endsWith('.enc')).length;
+    const a = await make('Trash A');
+    const b = await make('Trash B');
+    // Not deleted yet: refused.
+    const early = await request(app).delete(`/api/documents/${a.id}/permanent`).set(bearer(android));
+    expect(early.status).toBe(409);
+    for (const d of [a, b]) {
+      const cur = await request(app).get(`/api/documents/${d.id}`).set(bearer(android));
+      await request(app).delete(`/api/documents/${d.id}`).set(bearer(android)).set('If-Match', String(cur.body.document.revision));
+    }
+    const before = (await request(app).get('/api/workspace').set(bearer(android))).body.storageUsed;
+    const del = await request(app).delete(`/api/documents/${a.id}/permanent`).set(bearer(android));
+    expect(del.status).toBe(204);
+    expect(await blobs(a.id)).toBe(0);
+    const trash = await request(app).get('/api/documents?deleted=1').set(bearer(android));
+    expect((trash.body.items as { id: string }[]).some(i => i.id === a.id)).toBe(false);
+    expect((trash.body.items as { id: string }[]).some(i => i.id === b.id)).toBe(true);
+    expect((await request(app).post(`/api/documents/${a.id}/restore`).set(bearer(android))).status).toBe(410);
+    const empty = await request(app).post('/api/documents/purge-deleted').set(bearer(android));
+    expect(empty.status).toBe(200);
+    expect(empty.body.purged).toBeGreaterThanOrEqual(1);
+    expect(await blobs(b.id)).toBe(0);
+    const after = (await request(app).get('/api/workspace').set(bearer(android))).body.storageUsed;
+    expect(after).toBeLessThanOrEqual(before - a.size - b.size);
+    const trash2 = await request(app).get('/api/documents?deleted=1').set(bearer(android));
+    expect(trash2.body.items).toEqual([]);
   });
 
   it('abandons stalled uploads and removes their partial file', async () => {
@@ -540,6 +623,13 @@ describe.skipIf(!DB_URL)('API (integration, real database)', () => {
     const someAdminDoc = (adminDocs.body.items as { id: string }[])[0];
     if (someAdminDoc) {
       expect((await request(app).get(`/api/documents/${someAdminDoc.id}`).set(bearer(userTok))).status).toBe(404);
+    }
+    // Stars are private too: another workspace's id is a 404, and nothing changes.
+    if (someAdminDoc) {
+      const star = await request(app).put(`/api/documents/${someAdminDoc.id}/favorite`).set(bearer(userTok)).send({ favorite: true });
+      expect(star.status).toBe(404);
+      const still = await request(app).get(`/api/documents/${someAdminDoc.id}`).set(bearer(adminTok));
+      expect(still.body.document.favorite).toBe(false);
     }
     // Same login on web shares the same workspace.
     const web = await login(USER.email, USER.password, 'web');
