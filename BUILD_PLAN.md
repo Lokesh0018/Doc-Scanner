@@ -146,3 +146,14 @@ cd web && npm run build && npm test                # Phase 8+
 - [x] Deployed 2026-12-13; app 1.3.0 published
 - [ ] Not yet clicked through in a browser or on the phone
 - [ ] Email for reset codes: no mailbox exists for shmtech.in yet (`SMTP_*` env vars)
+
+## Phase 13 — Productivity features (2026-12-14), app 1.4.0
+- [x] Favourites: star on phone and web, synced (`PUT /documents/:id/favorite`, migration 003), Home/Documents/web sidebar sections
+- [x] ID card scan mode: front + back on one A4 page at true ID-1 size (85.6 × 54 mm)
+- [x] PDF viewer (phone: swipe/pinch/jump; web: zoom, fit, rotate, thumbnails, keyboard) and PDF tools: merge, extract/split, edit pages (rotate/reorder/delete), compress; save as copy or new version (synced)
+- [x] Signatures: scan or import, background removal to transparent PNG, ink colour, place on any PDF page (drag/resize), save and export
+- [x] QR scanner (camera or image, typed results, safe link opening, history) and QR generator (text, URL, Wi-Fi, contact, email, phone; PNG save/share)
+- [x] Save scans as images (JPG) as well as PDF; images sync like PDFs
+- [x] Web "Recently deleted": Delete forever and Empty (`DELETE /documents/:id/permanent`, `POST /documents/purge-deleted`)
+- [x] Tests: 217 mobile, 50 server, 30 web
+- [ ] Not yet tried on a phone or in a browser

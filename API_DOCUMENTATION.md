@@ -85,10 +85,11 @@ Password rule: 8–128 characters, letters and at least one number. Emails are t
 ## Documents
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/documents?limit=50&cursor=…&kind=pdf|image&sort=updated|title&q=title` | device | Keyset-paginated list `{items, nextCursor}`. `q` matches **titles only**; there is no content search, by design. |
+| `GET /api/documents?limit=50&cursor=…&kind=pdf|image&sort=updated|title&q=title&favorite=0|1` | device | Keyset-paginated list `{items, nextCursor}`. `q` matches **titles only**; there is no content search, by design. `favorite=1` lists starred documents only. Every document carries `favorite: boolean`. |
 | `POST /api/documents` | device | Body `{id, title, kind, version:{id, mimeType, byteSize, sha256, pageCount?}}`. Idempotent on `id`. → `201 {document, version, upload:{chunkSize, maxBytes}}`. Rejected before any bytes are sent when type, size or quota fail. |
 | `GET /api/documents/:id` | device | Document + current version + version history. |
 | `PATCH /api/documents/:id` | device | Header `If-Match: <revision>`; body `{title}` → `200 {document}` or `409 REVISION_CONFLICT`. |
+| `PUT /api/documents/:id/favorite` | device | Body `{favorite: boolean}` → `200 {document}`. Star/unstar. **No `If-Match`**: a star is idempotent and never conflicts with a rename. When the value changes, `revision` is bumped and an `updated` sync event is emitted; setting the same value again changes nothing. `404` for ids outside the caller's workspace. |
 | `DELETE /api/documents/:id` | device | `If-Match` required → tombstone. |
 | `POST /api/documents/:id/restore` | device | Undo a delete within 30 days. |
 | `POST /api/documents/:id/versions` | device | New content for an existing document: `{id, mimeType, byteSize, sha256}` + `If-Match`. |
@@ -118,7 +119,7 @@ The brief's `POST /api/documents/:id/upload` is implemented as resumable chunked
 ## Sync
 | Method & path | Purpose |
 |---|---|
-| `GET /api/sync/changes?cursor=<n>&limit=200` | `{events:[{cursor, type, documentId, revision, at, deviceId}], documents:{<id>: <doc snapshot>}, nextCursor, hasMore}`. Cursor 0 means a full initial sync. Also updates `last_sync_at`. |
+| `GET /api/sync/changes?cursor=<n>&limit=200` | `{events:[{cursor, type, documentId, revision, at, deviceId}], documents:{<id>: <doc snapshot>}, nextCursor, hasMore}`. Cursor 0 means a full initial sync. Also updates `last_sync_at`. Event types: `created`, `version_committed`, `renamed`, `updated` (metadata such as `favorite`), `deleted`, `restored`, `purged`. Snapshots include `favorite`. |
 
 Polling cadence: on app open/resume, on connectivity regain, after any local change, every 60 s while foregrounded, and through "Pull to refresh" or the "Sync now" button.
 

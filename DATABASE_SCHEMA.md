@@ -79,12 +79,14 @@ CREATE TABLE documents (
   revision           INT UNSIGNED NOT NULL DEFAULT 1,     -- bumped on every metadata/content change
   origin_device      BINARY(16)   NULL,
   page_count         SMALLINT UNSIGNED NULL,             -- PDFs, as reported by the creating client
+  favorite           TINYINT(1)   NOT NULL DEFAULT 0,     -- starred (Favourites); migration 003
   deleted_at         DATETIME(3)  NULL,                  -- tombstone; purge job removes files after 30 days
   deleted_by         BINARY(16)   NULL,
   created_at         DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at         DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY ix_doc_list (workspace_id, deleted_at, updated_at, id),     -- library listing / keyset pagination
   KEY ix_doc_title (workspace_id, title),
+  KEY ix_doc_favorite (workspace_id, favorite, deleted_at, updated_at), -- Favourites listing
   CONSTRAINT fk_doc_ws FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
   CONSTRAINT fk_doc_origin FOREIGN KEY (origin_device) REFERENCES paired_devices(id) ON DELETE SET NULL,
   CONSTRAINT fk_doc_deleter FOREIGN KEY (deleted_by) REFERENCES paired_devices(id) ON DELETE SET NULL
@@ -119,7 +121,7 @@ CREATE TABLE sync_events (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,   -- the sync cursor
   workspace_id  BINARY(16)   NOT NULL,
   document_id   BINARY(16)   NOT NULL,
-  type          ENUM('created','version_committed','renamed','deleted','restored','purged') NOT NULL,
+  type          ENUM('created','version_committed','renamed','deleted','restored','purged','updated') NOT NULL,
   revision      INT UNSIGNED NOT NULL,                  -- document revision after this event
   device_id     BINARY(16)   NULL,
   created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -153,6 +155,7 @@ CREATE TABLE schema_migrations (
 | Pairing exchange | `SELECT … FOR UPDATE` session → check expiry/consumed/attempts → insert device → set `consumed_at` → audit |
 | Commit version | lock document → version `committed` + `storage_key` → `documents.current_version_id`, `revision+1` → `workspaces.storage_used += size` (quota re-checked) → `sync_events` insert |
 | Rename / delete / restore | `UPDATE … WHERE id=? AND revision=?` (0 rows → 409) → `sync_events` insert |
+| Star / unstar | lock document → if `favorite` differs: set it, `revision+1` → `sync_events` insert (`updated`); otherwise no-op |
 | Revoke device | set `revoked_at` → audit (the token is rejected from the next request on) |
 
 ## Seed data
@@ -171,3 +174,7 @@ CREATE TABLE schema_migrations (
 - `paired_devices.user_id` (NOT NULL, cascade): every sign-in creates a device session for that user in their workspace.
 - `password_resets`: SHA-256 of `userId:code`, 10-minute expiry, 5 attempts, newest code only.
 - The migration deletes all pre-account workspaces and audit events ("start fresh", owner decision); their encrypted files are removed by the housekeeping orphan sweep.
+
+## Favourites (migration `003_favorites`, 2026-12-14)
+- `documents.favorite` (`TINYINT(1)`, default 0) with `ix_doc_favorite (workspace_id, favorite, deleted_at, updated_at)` for the Favourites list.
+- `sync_events.type` gains `updated` (appended to the ENUM; existing values keep their order). Emitted only when a star actually changes.

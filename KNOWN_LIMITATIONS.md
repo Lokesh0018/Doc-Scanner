@@ -66,3 +66,12 @@ limitations of the build; nothing here is hidden behind a fake UI.
 | A-02 | Admins can't see or recover other users' documents (privacy by design); a user who loses access needs the admin to reset their password. | |
 | A-03 | Deleting an approved account (and its files) isn't available; disable it instead. | Possible follow-up |
 | A-04 | No two-factor authentication. | Possible follow-up |
+
+## PDF tools, signatures, QR (from 1.4.0)
+| # | Limitation | Notes |
+|---|---|---|
+| T-01 | PDF tools and signing re-create pages as images (200 dpi): text in the result isn't selectable and vector content is rasterised. Fine for scans; the app says so before saving. | Offline, no PDF library dependency |
+| T-02 | Password-protected PDFs can't be opened by the viewer or tools. | |
+| T-03 | Signatures and QR history stay on the phone (not synced). QR history keeps scanned Wi-Fi passwords in app-private storage. | |
+| T-04 | ID card layout assumes standard ID-1 cards (85.6 × 54 mm). | |
+
