@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.4.0",
-  "file": "SHM-My-Doc-Scanner-1.4.0.apk",
-  "notes": "New: Favourites, ID card scan, PDF viewer and tools (merge, extract, edit pages, compress), signatures, QR scanner and generator, save as JPG.",
-  "publishedAt": "2026-12-14T06:30:22.938Z"
+  "versionCode": 9,
+  "versionName": "1.4.2",
+  "file": "SHM-My-Doc-Scanner-1.4.2.apk",
+  "notes": "New Tools tab (ID card scan, all PDF tools, QR, signatures in one place) and crop for signatures.",
+  "publishedAt": "2026-12-14T07:35:31.370Z"
 }
