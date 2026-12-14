@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.3.1",
-  "file": "SHM-My-Doc-Scanner-1.3.1.apk",
-  "notes": "New sign-in design. Signing in is now required to use the app.",
-  "publishedAt": "2026-12-14T04:16:39.190Z"
+  "versionCode": 7,
+  "versionName": "1.4.0",
+  "file": "SHM-My-Doc-Scanner-1.4.0.apk",
+  "notes": "New: Favourites, ID card scan, PDF viewer and tools (merge, extract, edit pages, compress), signatures, QR scanner and generator, save as JPG.",
+  "publishedAt": "2026-12-14T06:30:22.938Z"
 }
