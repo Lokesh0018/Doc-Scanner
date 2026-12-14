@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Download, FileText, Maximize2, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileText, Maximize2, Pencil, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Api, ApiError, downloadUrl, errorText, thumbnailUrl } from '../api/client';
@@ -224,6 +224,13 @@ export function DocumentPage() {
               className={`inline-flex h-10 items-center justify-center gap-2 rounded-md bg-blue px-4 text-sm font-medium text-white hover:bg-blue-pressed ${doc.current ? '' : 'pointer-events-none opacity-40'}`}>
               <Download className="size-4" /> Download
             </a>
+            {isPdf ? (
+              <Link
+                to={`/tools?doc=${doc.id}`}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-line-strong bg-surface px-4 text-sm font-medium text-ink hover:bg-sunken">
+                <Wrench className="size-4" aria-hidden /> Open in PDF tools
+              </Link>
+            ) : null}
             <Button variant="secondary" icon={<Trash2 className="size-4" />} onClick={() => setConfirm(true)}>
               Delete
             </Button>

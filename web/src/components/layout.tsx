@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { Star, CheckCircle2, Smartphone, CloudOff, FileText, Home, Library, Loader2, LogOut, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, Users, X, AlertTriangle } from 'lucide-react';
+import { Star, CheckCircle2, IdCard, Wrench, Smartphone, CloudOff, FileText, Home, Library, Loader2, LogOut, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, Users, X, AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import logo from '../assets/logo-mark.png';
@@ -14,6 +14,8 @@ const NAV = [
   { to: '/', label: 'Home', Icon: Home, end: true },
   { to: '/library', label: 'Library', Icon: Library },
   { to: '/favorites', label: 'Favourites', Icon: Star },
+  { to: '/id-card', label: 'ID card', Icon: IdCard },
+  { to: '/tools', label: 'PDF tools', Icon: Wrench },
   { to: '/deleted', label: 'Recently deleted', Icon: Trash2 },
 ];
 const NAV2 = [
@@ -43,14 +45,18 @@ export function AppLayout() {
   const [navOpen, setNavOpen] = useState(false);
   const { queue } = useUploads();
   const [dragging, setDragging] = useState(false);
+  // Over a page's own drop zone (ID card, PDF tools): no "Drop to upload" overlay.
+  const [overLocal, setOverLocal] = useState(false);
   const depth = useRef(0);
 
-  // Drop files anywhere on the app.
+  // Drop files anywhere on the app, unless a local drop zone already handled them (preventDefault).
   const onDrop = (e: React.DragEvent) => {
+    const handled = e.defaultPrevented;
     e.preventDefault();
     depth.current = 0;
     setDragging(false);
-    if (e.dataTransfer.files.length) queue.add([...e.dataTransfer.files]);
+    setOverLocal(false);
+    if (!handled && e.dataTransfer.files.length) queue.add([...e.dataTransfer.files]);
   };
 
   return (
@@ -65,7 +71,11 @@ export function AppLayout() {
       onDragLeave={() => {
         if (--depth.current <= 0) setDragging(false);
       }}
-      onDragOver={e => e.preventDefault()}
+      onDragOver={e => {
+        e.preventDefault();
+        const local = !!(e.target as Element).closest?.('[data-local-drop]');
+        if (local !== overLocal) setOverLocal(local);
+      }}
       onDrop={onDrop}>
       <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
@@ -81,7 +91,7 @@ export function AppLayout() {
         </main>
       </div>
       <UploadDock />
-      {dragging ? (
+      {dragging && !overLocal ? (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-8">
           <div className="rounded-xl border-2 border-dashed border-blue-bright bg-surface px-10 py-8 text-center shadow-e3">
             <Upload className="mx-auto mb-2 size-8 text-blue" aria-hidden />
@@ -111,7 +121,7 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
     <>
       {open ? <div className="fixed inset-0 z-30 bg-navy/40 lg:hidden" onClick={onClose} /> : null}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-navy px-3 py-4 transition-transform duration-200 lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col overflow-y-auto bg-navy px-3 py-4 transition-transform duration-200 lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}
         aria-label="Main navigation">
         <div className="mb-6 flex items-center gap-3 px-2">
           <img src={logo} alt="" className="size-9 rounded-md" />

@@ -37,6 +37,8 @@ export type UploadItem = {
   sha256?: string;
   pageCount?: number;
   addedAt: number;
+  /** Set when this upload replaces the content of an existing document (POST /documents/:id/versions). */
+  newVersionOf?: { docId: string; revision: number };
 };
 
 type Stored = UploadItem & { file: Blob };
@@ -119,7 +121,12 @@ export class UploadQueue {
     return [...this.items.values()].some(i => ['queued', 'hashing', 'uploading', 'verifying', 'waiting'].includes(i.status));
   }
 
-  async add(files: File[]) {
+  /** Uploads `file` as a new version of an existing document (If-Match: `revision`). */
+  async addVersion(file: File, docId: string, revision: number) {
+    await this.add([file], { docId, revision });
+  }
+
+  async add(files: File[], newVersionOf?: { docId: string; revision: number }) {
     for (const f of files) {
       const mime = mimeOf(f.name, f.type) ?? f.type;
       const reason = rejectReason(f.name, f.type, f.size);
@@ -135,6 +142,7 @@ export class UploadQueue {
         error: reason ?? undefined,
         addedAt: Date.now(),
         file: f,
+        newVersionOf,
       };
       this.items.set(item.key, item);
       if (!reason) {
@@ -233,23 +241,25 @@ export class UploadQueue {
         it.sha256 = await sha256Hex(it.file);
       }
       let thumb: Blob | null = null;
-      if (!it.docId) {
+      if (!it.docId || !it.versionId) {
         const t = await makeThumbnail(it.file, it.kind).catch(() => null);
         thumb = t?.jpeg ?? null;
         it.pageCount = t?.pageCount;
-        it.docId = uuidv7();
+        it.docId = it.newVersionOf?.docId ?? uuidv7();
         it.versionId = uuidv7();
         await this.save(it);
       }
       it.status = 'uploading';
       await this.save(it);
-      // Idempotent: a retry after a crash gets the same document back.
-      const created = await Api.createDocument({
-        id: it.docId!,
-        title: it.title,
-        kind: it.kind,
-        version: { id: it.versionId!, mimeType: it.mime, byteSize: it.size, sha256: it.sha256, pageCount: it.pageCount },
-      });
+      // Idempotent: a retry after a crash gets the same document (or version) back.
+      const created = it.newVersionOf
+        ? await Api.createVersion(it.docId!, it.newVersionOf.revision, { id: it.versionId!, mimeType: it.mime, byteSize: it.size, sha256: it.sha256 })
+        : await Api.createDocument({
+            id: it.docId!,
+            title: it.title,
+            kind: it.kind,
+            version: { id: it.versionId!, mimeType: it.mime, byteSize: it.size, sha256: it.sha256, pageCount: it.pageCount },
+          });
       const chunk = created.upload.chunkSize;
       if (created.version?.status === 'committed') {
         await this.finish(it, thumb);
@@ -288,7 +298,7 @@ export class UploadQueue {
         it.error = e instanceof ApiError ? e.message : 'Upload failed';
         if (e instanceof ApiError && (e.code === 'CHECKSUM_MISMATCH' || e.code === 'UPLOAD_CLOSED')) {
           // The server rejected this version: start over with a fresh one on retry.
-          it.docId = undefined;
+          it.docId = it.newVersionOf?.docId;
           it.versionId = undefined;
           it.sent = 0;
         }

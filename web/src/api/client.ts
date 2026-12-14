@@ -126,6 +126,13 @@ export const Api = {
     kind: 'pdf' | 'image';
     version: { id: string; mimeType: string; byteSize: number; sha256: string; pageCount?: number };
   }) => api<{ document: Doc; version: Version | null; upload: { chunkSize: number; maxBytes: number } }>('/documents', { method: 'POST', json: body }),
+  /** New content for an existing document; `revision` is sent as If-Match (409 REVISION_CONFLICT when stale). */
+  createVersion: (docId: string, revision: number, version: { id: string; mimeType: string; byteSize: number; sha256: string }) =>
+    api<{ version: Version | null; upload: { chunkSize: number; maxBytes: number } }>(`/documents/${docId}/versions`, {
+      method: 'POST',
+      json: version,
+      headers: { 'If-Match': String(revision) },
+    }),
   rename: (id: string, title: string, revision: number) =>
     api<{ document: Doc }>(`/documents/${id}`, { method: 'PATCH', json: { title }, headers: { 'If-Match': String(revision) } }),
   remove: (id: string, revision: number) =>

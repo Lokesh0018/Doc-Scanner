@@ -10,6 +10,13 @@ import { UsersPage } from './pages/Users';
 import { SessionProvider, ToastProvider, UploadsProvider, useSession } from './state/app';
 
 // Code-split: the viewer (and PDF.js) load only when a document is opened full screen.
+const IdCardPage = lazy(() => import('./pages/IdCard').then(m => ({ default: m.IdCardPage })));
+const PdfToolsPage = lazy(() => import('./pages/PdfTools').then(m => ({ default: m.PdfToolsPage })));
+const pageFallback = (
+  <div className="p-8">
+    <Spinner />
+  </div>
+);
 const DocumentViewerPage = lazy(() => import('./pages/DocumentViewer').then(m => ({ default: m.DocumentViewerPage })));
 
 const router = createBrowserRouter([
@@ -35,6 +42,22 @@ const router = createBrowserRouter([
       { path: 'library', element: <LibraryPage /> },
       { path: 'favorites', element: <FavoritesPage /> },
       { path: 'deleted', element: <DeletedPage /> },
+      {
+        path: 'id-card',
+        element: (
+          <Suspense fallback={pageFallback}>
+            <IdCardPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'tools',
+        element: (
+          <Suspense fallback={pageFallback}>
+            <PdfToolsPage />
+          </Suspense>
+        ),
+      },
       { path: 'documents/:id', element: <DocumentPage /> },
       { path: 'devices', element: <DevicesPage /> },
       { path: 'settings', element: <SettingsPage /> },
