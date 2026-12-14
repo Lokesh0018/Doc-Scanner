@@ -1,3 +1,5 @@
+import { loadPdfjs } from './pdfjs';
+
 /** Client-side thumbnails (TECHNICAL_DECISIONS D-22): images via canvas, PDFs via PDF.js page 1. */
 const EDGE = 512;
 
@@ -21,9 +23,7 @@ export async function makeThumbnail(file: Blob, kind: 'pdf' | 'image'): Promise<
     bmp.close();
     return { jpeg: await canvasToJpeg(c) };
   }
-  const pdfjs = await import('pdfjs-dist');
-  const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  const pdfjs = await loadPdfjs();
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   const doc = await task.promise;
   try {

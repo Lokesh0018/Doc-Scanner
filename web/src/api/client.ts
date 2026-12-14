@@ -109,11 +109,12 @@ export const Api = {
     api<{ status: 'pending' | 'consumed' | 'expired'; device?: { name: string; platform: string } }>(`/pairing/${id}`),
   cancelPairing: (id: string) => api<void>(`/pairing/${id}`, { method: 'DELETE' }),
 
-  documents: (q: { cursor?: string | null; kind?: string; deleted?: boolean; q?: string; limit?: number }) => {
+  documents: (q: { cursor?: string | null; kind?: string; deleted?: boolean; favorite?: boolean; q?: string; limit?: number }) => {
     const p = new URLSearchParams();
     if (q.cursor) p.set('cursor', q.cursor);
     if (q.kind) p.set('kind', q.kind);
     if (q.deleted) p.set('deleted', '1');
+    if (q.favorite) p.set('favorite', '1');
     if (q.q) p.set('q', q.q);
     p.set('limit', String(q.limit ?? 48));
     return api<{ items: Doc[]; nextCursor: string | null }>(`/documents?${p}`);
@@ -129,7 +130,12 @@ export const Api = {
     api<{ document: Doc }>(`/documents/${id}`, { method: 'PATCH', json: { title }, headers: { 'If-Match': String(revision) } }),
   remove: (id: string, revision: number) =>
     api<void>(`/documents/${id}`, { method: 'DELETE', headers: { 'If-Match': String(revision) } }),
+  /** Star / unstar. No If-Match: idempotent, never conflicts with a rename. */
+  setFavorite: (id: string, favorite: boolean) =>
+    api<{ document: Doc }>(`/documents/${id}/favorite`, { method: 'PUT', json: { favorite } }),
   restore: (id: string) => api<{ document: Doc }>(`/documents/${id}/restore`, { method: 'POST' }),
+  deleteForever: (id: string) => api<void>(`/documents/${id}/permanent`, { method: 'DELETE' }),
+  emptyDeleted: () => api<{ purged: number; freedBytes: number }>('/documents/purge-deleted', { method: 'POST' }),
 };
 
 export const downloadUrl = (id: string, inline = false) => `/api/documents/${id}/download${inline ? '?inline=1' : ''}`;

@@ -1,11 +1,15 @@
-import { ArrowLeft, Check, Download, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileText, Maximize2, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Api, ApiError, downloadUrl, errorText } from '../api/client';
+import { Api, ApiError, downloadUrl, errorText, thumbnailUrl } from '../api/client';
 import type { Doc, Version } from '../api/types';
+import { FavoriteButton } from '../components/docs';
 import { Banner, Button, Dialog, IconButton, Spinner } from '../components/ui';
 import { formatBytes, formatDate, pages, typeLabel } from '../lib/format';
 import { useSession, useToast } from '../state/app';
+
+/** Lets the viewer's Close step back in history instead of pushing a new entry. */
+const VIEWER_STATE = { fromDoc: true };
 
 export function DocumentPage() {
   const { id = '' } = useParams();
@@ -21,6 +25,7 @@ export function DocumentPage() {
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
 
   const load = () =>
     Api.document(id)
@@ -103,6 +108,7 @@ export function DocumentPage() {
   }
 
   const isPdf = doc.current?.mimeType === 'application/pdf';
+  const viewerPath = `/documents/${doc.id}/view`;
   return (
     <div className="flex min-h-screen flex-col lg:h-screen">
       <div className="flex items-center gap-2 border-b border-line px-4 py-3 lg:px-6">
@@ -128,6 +134,26 @@ export function DocumentPage() {
         ) : (
           <>
             <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight">{doc.title}</h1>
+            {doc.current ? (
+              <Link
+                to={viewerPath}
+                state={VIEWER_STATE}
+                aria-label="Open full-screen viewer"
+                title="Open full-screen viewer"
+                className="inline-flex size-9 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-sunken hover:text-ink">
+                <Maximize2 className="size-[18px]" />
+              </Link>
+            ) : null}
+            {/* Starring bumps the revision: keep the returned document so a later rename's If-Match is current. */}
+            <FavoriteButton
+              doc={doc}
+              onChange={d => {
+                setDoc(d);
+                bump();
+              }}
+              className="size-9 hover:bg-sunken"
+              iconClassName="size-[18px]"
+            />
             <IconButton
               label="Rename"
               onClick={() => {
@@ -146,27 +172,53 @@ export function DocumentPage() {
             <Banner tone="warning">This document is still uploading from another device.</Banner>
           ) : previewFailed ? (
             <Banner tone="danger">The preview couldn’t be loaded. You can still download the file.</Banner>
-          ) : isPdf ? (
-            // Same-origin, cookie-authenticated URL: Chrome's viewer streams it with Range requests.
-            <iframe
-              key={doc.current.id}
-              title={`Preview of ${doc.title}`}
-              src={`${downloadUrl(doc.id, true)}&v=${doc.current.id}`}
-              className="h-full min-h-[60vh] w-full rounded-md border border-line bg-surface"
-            />
           ) : (
-            <img
-              key={doc.current.id}
-              src={`${downloadUrl(doc.id, true)}&v=${doc.current.id}`}
-              alt={doc.title}
-              onError={() => setPreviewFailed(true)}
-              className="max-h-full max-w-full rounded-sm bg-surface object-contain shadow-e2"
-            />
+            // The preview is a link into the full-screen viewer (PDF.js / zoomable image).
+            <Link
+              to={viewerPath}
+              state={VIEWER_STATE}
+              aria-label={`Open “${doc.title}” in the full-screen viewer`}
+              className="group relative flex max-h-full max-w-full flex-col items-center justify-center rounded-lg p-2 lg:h-full">
+              {isPdf ? (
+                doc.current.hasThumbnail && !thumbFailed ? (
+                  <img
+                    key={doc.current.id}
+                    src={thumbnailUrl(doc)}
+                    alt=""
+                    onError={() => setThumbFailed(true)}
+                    className="max-h-[70vh] min-h-0 max-w-full rounded-sm bg-surface object-contain shadow-e2 lg:max-h-full"
+                  />
+                ) : (
+                  <span className="flex h-64 w-48 items-center justify-center rounded-sm bg-surface text-ink-2 shadow-e2">
+                    <FileText className="size-10" aria-hidden />
+                  </span>
+                )
+              ) : (
+                <img
+                  key={doc.current.id}
+                  src={`${downloadUrl(doc.id, true)}&v=${doc.current.id}`}
+                  alt={doc.title}
+                  onError={() => setPreviewFailed(true)}
+                  className="max-h-[70vh] min-h-0 max-w-full rounded-sm bg-surface object-contain shadow-e2 lg:max-h-full"
+                />
+              )}
+              <span className="pointer-events-none absolute bottom-5 inline-flex items-center gap-2 rounded-md bg-navy/85 px-3 py-1.5 text-sm font-medium text-white shadow-e2 transition-colors group-hover:bg-navy group-focus-visible:bg-navy motion-reduce:transition-none">
+                <Maximize2 className="size-4" aria-hidden /> Open viewer
+              </span>
+            </Link>
           )}
         </div>
 
         <aside className="w-full shrink-0 space-y-6 border-line bg-surface p-6 lg:w-80 lg:overflow-y-auto lg:border-l" aria-label="Details">
           <div className="flex flex-col gap-2">
+            {doc.current ? (
+              <Link
+                to={viewerPath}
+                state={VIEWER_STATE}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-line-strong bg-surface px-4 text-sm font-medium text-ink hover:bg-sunken">
+                <Maximize2 className="size-4" /> Open viewer
+              </Link>
+            ) : null}
             <a
               href={downloadUrl(doc.id)}
               className={`inline-flex h-10 items-center justify-center gap-2 rounded-md bg-blue px-4 text-sm font-medium text-white hover:bg-blue-pressed ${doc.current ? '' : 'pointer-events-none opacity-40'}`}>

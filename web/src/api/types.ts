@@ -24,6 +24,8 @@ export type Doc = {
   kind: 'pdf' | 'image';
   revision: number;
   pageCount: number | null;
+  /** Starred (Favourites); synced across all of the user's devices. */
+  favorite: boolean;
   originDeviceId: string | null;
   deletedAt: string | null;
   createdAt: string;

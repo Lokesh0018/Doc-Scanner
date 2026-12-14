@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { CheckCircle2, Smartphone, CloudOff, FileText, Home, Library, Loader2, LogOut, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, Users, X, AlertTriangle } from 'lucide-react';
+import { Star, CheckCircle2, Smartphone, CloudOff, FileText, Home, Library, Loader2, LogOut, Menu, MonitorSmartphone, RotateCcw, Settings, Trash2, Upload, Users, X, AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import logo from '../assets/logo-mark.png';
@@ -13,6 +13,7 @@ import { Button, Dialog, IconButton, ProgressBar } from './ui';
 const NAV = [
   { to: '/', label: 'Home', Icon: Home, end: true },
   { to: '/library', label: 'Library', Icon: Library },
+  { to: '/favorites', label: 'Favourites', Icon: Star },
   { to: '/deleted', label: 'Recently deleted', Icon: Trash2 },
 ];
 const NAV2 = [

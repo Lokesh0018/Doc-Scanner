@@ -1,15 +1,15 @@
-import { FolderOpen, Grid2x2, List, RotateCcw, Search, Trash2, Upload } from 'lucide-react';
+import { FolderOpen, Grid2x2, List, RotateCcw, Search, Star, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Api, errorText } from '../api/client';
 import type { Doc } from '../api/types';
 import { DocCard, DocTable, Thumb, meta } from '../components/docs';
 import { PageHeader, useFilePicker } from '../components/layout';
-import { Banner, Button, EmptyState, Spinner } from '../components/ui';
+import { Banner, Button, Dialog, EmptyState, Spinner } from '../components/ui';
 import { formatBytes, formatDate } from '../lib/format';
 import { useSession, useToast } from '../state/app';
 
 /** Paginated document list (keyset). Reloads when local changes bump the session version. */
-function useDocs(opts: { kind?: string; q?: string; deleted?: boolean; limit?: number }) {
+function useDocs(opts: { kind?: string; q?: string; deleted?: boolean; favorite?: boolean; limit?: number }) {
   const { version } = useSession();
   const [docs, setDocs] = useState<Doc[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -38,13 +38,16 @@ function useDocs(opts: { kind?: string; q?: string; deleted?: boolean; limit?: n
     load(null);
   }, [load, version]);
 
-  return { docs, state, error, more: cursor ? () => load(cursor) : null, reload: () => load(null) };
+  /** Applies a server-confirmed change (e.g. a star) without reloading the list. */
+  const patch = useCallback((d: Doc) => setDocs(list => list.map(x => (x.id === d.id ? d : x))), []);
+
+  return { docs, state, error, more: cursor ? () => load(cursor) : null, reload: () => load(null), patch };
 }
 
 export function HomePage() {
   const { session } = useSession();
   const pick = useFilePicker();
-  const { docs, state, error, reload } = useDocs({ limit: 12 });
+  const { docs, state, error, reload, patch } = useDocs({ limit: 12 });
   const ws = session.state === 'paired' ? session.workspace : null;
   return (
     <>
@@ -76,7 +79,7 @@ export function HomePage() {
           {docs.length ? (
             <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
               {docs.map(d => (
-                <DocCard key={d.id} doc={d} />
+                <DocCard key={d.id} doc={d} onChange={patch} />
               ))}
             </div>
           ) : null}
@@ -86,7 +89,11 @@ export function HomePage() {
   );
 }
 
-export function LibraryPage() {
+export function FavoritesPage() {
+  return <LibraryPage favorites />;
+}
+
+export function LibraryPage({ favorites = false }: { favorites?: boolean }) {
   const [kind, setKind] = useState<'' | 'pdf' | 'image'>('');
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -96,11 +103,13 @@ export function LibraryPage() {
     return () => clearTimeout(t);
   }, [q]);
   useEffect(() => localStorage.setItem('libraryView', view), [view]);
-  const { docs, state, error, more, reload } = useDocs({ kind: kind || undefined, q: debounced || undefined });
+  const { docs: all, state, error, more, reload, patch } = useDocs({ kind: kind || undefined, q: debounced || undefined, favorite: favorites || undefined });
+  // In Favourites, an unstarred document leaves the list at once.
+  const docs = favorites ? all.filter(d => d.favorite) : all;
 
   return (
     <>
-      <PageHeader title="Library" />
+      <PageHeader title={favorites ? 'Favourites' : 'Library'} subtitle={favorites ? 'Starred documents, on every device you use.' : undefined} />
       <div className="px-6 py-5 lg:px-8">
         <div className="mb-5 flex flex-wrap items-center gap-3">
           <label className="relative min-w-[220px] flex-1">
@@ -148,6 +157,10 @@ export function LibraryPage() {
         {state === 'ready' && docs.length === 0 ? (
           debounced || kind ? (
             <p className="py-10 text-center text-sm text-ink-2">No documents match these filters.</p>
+          ) : favorites ? (
+            <EmptyState icon={<Star className="size-7" />} title="No favourites yet">
+              Star a document here or on your phone to keep it close at hand.
+            </EmptyState>
           ) : (
             <EmptyState icon={<FolderOpen className="size-7" />} title="No documents yet">
               Upload from this laptop or scan on your phone.
@@ -158,11 +171,11 @@ export function LibraryPage() {
           view === 'grid' ? (
             <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
               {docs.map(d => (
-                <DocCard key={d.id} doc={d} />
+                <DocCard key={d.id} doc={d} onChange={patch} />
               ))}
             </div>
           ) : (
-            <DocTable docs={docs} />
+            <DocTable docs={docs} onChange={patch} />
           )
         ) : null}
         {more ? (
@@ -182,6 +195,28 @@ export function DeletedPage() {
   const { bump } = useSession();
   const { docs, state, error, more, reload } = useDocs({ deleted: true });
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'one'; doc: Doc } | { kind: 'all' } | null>(null);
+  const [working, setWorking] = useState(false);
+  const destroy = async () => {
+    if (!confirm) return;
+    setWorking(true);
+    try {
+      if (confirm.kind === 'one') {
+        await Api.deleteForever(confirm.doc.id);
+        toast({ message: `“${confirm.doc.title}” deleted forever` });
+      } else {
+        const r = await Api.emptyDeleted();
+        toast({ message: `${r.purged} ${r.purged === 1 ? 'document' : 'documents'} deleted forever · ${formatBytes(r.freedBytes)} freed` });
+      }
+      setConfirm(null);
+      bump();
+      reload();
+    } catch (e) {
+      toast({ message: errorText(e) });
+    } finally {
+      setWorking(false);
+    }
+  };
   const restore = async (d: Doc) => {
     setBusy(d.id);
     try {
@@ -196,7 +231,13 @@ export function DeletedPage() {
   };
   return (
     <>
-      <PageHeader title="Recently deleted" subtitle="Deleted documents can be restored for 30 days, then they are permanently removed from the server." />
+      <PageHeader title="Recently deleted" subtitle="Deleted documents can be restored for 30 days, then they are permanently removed from the server.">
+        {docs.length ? (
+          <Button variant="secondary" icon={<Trash2 className="size-4" />} onClick={() => setConfirm({ kind: 'all' })}>
+            Empty
+          </Button>
+        ) : null}
+      </PageHeader>
       <div className="px-6 py-5 lg:px-8">
         {state === 'loading' ? <Spinner /> : null}
         {state === 'error' ? <Banner tone="danger" action={<Button size="sm" variant="ghost" onClick={reload}>Retry</Button>}>{error}</Banner> : null}
@@ -218,11 +259,28 @@ export function DeletedPage() {
               <Button variant="secondary" size="sm" icon={<RotateCcw className="size-3.5" />} loading={busy === d.id} onClick={() => restore(d)}>
                 Restore
               </Button>
+              <Button variant="ghost" size="sm" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirm({ kind: 'one', doc: d })} aria-label={`Delete “${d.title}” forever`}>
+                Delete forever
+              </Button>
             </li>
           ))}
         </ul>
         {more ? <div className="mt-4 flex justify-center"><Button variant="secondary" onClick={more}>Load more</Button></div> : null}
       </div>
+      <Dialog
+        open={!!confirm}
+        title={confirm?.kind === 'all' ? 'Empty Recently deleted?' : 'Delete forever?'}
+        confirmLabel={confirm?.kind === 'all' ? 'Delete all forever' : 'Delete forever'}
+        destructive
+        busy={working}
+        onConfirm={destroy}
+        onClose={() => !working && setConfirm(null)}>
+        <p className="text-sm text-ink-2">
+          {confirm?.kind === 'all'
+            ? 'Every document here is permanently removed from the server and all your devices. This can’t be undone.'
+            : `“${confirm?.kind === 'one' ? confirm.doc.title : ''}” is permanently removed from the server and all your devices. This can’t be undone.`}
+        </p>
+      </Dialog>
     </>
   );
 }
