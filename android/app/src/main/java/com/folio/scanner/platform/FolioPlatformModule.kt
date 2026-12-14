@@ -14,6 +14,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.bridge.UiThreadUtil
 import com.folio.scanner.specs.NativeFolioPlatformSpec
 import com.folio.scanner.storage.TempStore
 import java.util.concurrent.Executors
@@ -168,7 +169,9 @@ class FolioPlatformModule(context: ReactApplicationContext) :
     io.execute {
       try {
         val src = store.toFile(stagedUri) ?: error("Nothing to save")
-        val dest = store.newFile(TempStore.Area.LIBRARY, "pdf")
+        // Keep the real type: PDFs and page images (JPEG/PNG) can both be library documents.
+        val ext = src.extension.lowercase().takeIf { it in setOf("pdf", "jpg", "jpeg", "png", "webp") } ?: "pdf"
+        val dest = store.newFile(TempStore.Area.LIBRARY, ext)
         try {
           src.inputStream().use { i -> java.io.FileOutputStream(dest).use { o -> i.copyTo(o, 64 * 1024); o.fd.sync() } }
           if (dest.length() != src.length()) error("Copy incomplete")
@@ -177,7 +180,7 @@ class FolioPlatformModule(context: ReactApplicationContext) :
           throw e
         }
         promise.resolve(TempStore.uriOf(dest))
-      } catch (e: Exception) { promise.reject("E_WRITE", "The PDF could not be saved in the app.", e) }
+      } catch (e: Exception) { promise.reject("E_WRITE", "The file could not be saved in the app.", e) }
     }
   }
 
@@ -231,6 +234,43 @@ class FolioPlatformModule(context: ReactApplicationContext) :
       promise.resolve(false)
     } catch (e: Exception) {
       promise.reject("E_OPEN", "The PDF could not be opened.", e)
+    }
+  }
+
+  override fun copyText(text: String, sensitive: Boolean, promise: Promise) {
+    UiThreadUtil.runOnUiThread {
+      try {
+        val cm = reactApplicationContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+          as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("text", text)
+        if (sensitive) {
+          // Hides the value from the Android 13+ clipboard preview (passwords). Literal key works on older versions too.
+          clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+          }
+        }
+        cm.setPrimaryClip(clip)
+        promise.resolve(null)
+      } catch (e: Exception) {
+        promise.reject("E_CLIPBOARD", "Couldn’t copy to the clipboard.", e)
+      }
+    }
+  }
+
+  override fun haptic() {
+    val activity = reactApplicationContext.currentActivity ?: return
+    activity.runOnUiThread {
+      try {
+        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          android.view.HapticFeedbackConstants.CONFIRM
+        } else {
+          android.view.HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        // View haptics need no VIBRATE permission and respect the user's touch-feedback setting.
+        activity.window?.decorView?.performHapticFeedback(effect)
+      } catch (_: Exception) {
+        // Haptics are best-effort.
+      }
     }
   }
 

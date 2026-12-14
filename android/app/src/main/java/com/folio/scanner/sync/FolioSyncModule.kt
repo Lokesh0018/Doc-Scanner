@@ -226,6 +226,16 @@ class FolioSyncModule(context: ReactApplicationContext) : NativeFolioSyncSpec(co
 
   // ---------- self-hosted app updates (DEPLOYMENT_GUIDE §8) ----------
 
+  override fun fileSize(fileUri: String, promise: Promise) {
+    try {
+      val f = File(java.net.URI(fileUri))
+      if (!f.isFile) throw IOException("File not found")
+      promise.resolve(f.length().toDouble())
+    } catch (e: Exception) {
+      promise.reject("E_IO", e.message, e)
+    }
+  }
+
   override fun getAppVersion(promise: Promise) {
     try {
       val ctx = reactApplicationContext

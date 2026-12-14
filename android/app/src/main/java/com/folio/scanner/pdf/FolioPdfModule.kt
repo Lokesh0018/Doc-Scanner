@@ -55,6 +55,63 @@ class FolioPdfModule(context: ReactApplicationContext) : NativeFolioPdfSpec(cont
     }
   }
 
+  override fun editPdf(sources: ReadableArray, options: ReadableMap, jobId: String, promise: Promise) = run(promise) {
+    val parsed = (0 until sources.size()).map { i ->
+      val src = sources.getMap(i) ?: throw IllegalArgumentException("Invalid source")
+      val uri = src.getString("uri") ?: throw IllegalArgumentException("Invalid source")
+      val file = store.toFile(uri) ?: throw IllegalArgumentException("PDF is not in app storage")
+      require(file.isFile) { "A source PDF is missing" }
+      val pages = src.getArray("pages") ?: throw IllegalArgumentException("Invalid page list")
+      PdfEditor.Source(
+        file,
+        (0 until pages.size()).map { j ->
+          val p = pages.getMap(j) ?: throw IllegalArgumentException("Invalid page")
+          PdfEditor.PageRef(p.getDouble("index").toInt(), p.getDouble("rotation").toInt(), parseStamps(p))
+        },
+      )
+    }
+    val pageSize = if (options.hasKey("pageSize")) options.getString("pageSize") else "source"
+    require(pageSize == null || pageSize == "source") { "Unsupported page size" }
+    val opts = PdfEditor.Options(
+      dpi = (if (options.hasKey("dpi")) options.getDouble("dpi") else 200.0).toInt().coerceIn(72, 300),
+      jpegQuality = (if (options.hasKey("quality")) options.getDouble("quality") else 82.0).toInt().coerceIn(30, 95),
+    )
+    // Job ids are unique per job: a cancel that arrives while the job is still queued must stick.
+    val result = try {
+      PdfEditor(store).edit(
+        parsed,
+        opts,
+        isCancelled = { jobId in cancelled },
+        onProgress = { done, total ->
+          reactApplicationContext.emitDeviceEvent(
+            "FolioPdfProgress",
+            Arguments.createMap().apply { putString("jobId", jobId); putInt("done", done); putInt("total", total) },
+          )
+        },
+      )
+    } finally {
+      cancelled.remove(jobId)
+    }
+    Arguments.createMap().apply {
+      putString("uri", TempStore.uriOf(result.file))
+      putInt("pageCount", result.pageCount)
+      putDouble("byteSize", result.file.length().toDouble())
+    }
+  }
+
+  private fun parseStamps(page: ReadableMap): List<PdfEditor.Stamp> {
+    if (!page.hasKey("stamps") || page.isNull("stamps")) return emptyList()
+    val list = page.getArray("stamps") ?: return emptyList()
+    return (0 until list.size()).map { k ->
+      val st = list.getMap(k) ?: throw IllegalArgumentException("Invalid stamp")
+      val uri = st.getString("uri") ?: throw IllegalArgumentException("Invalid stamp")
+      val file = store.toFile(uri) ?: throw IllegalArgumentException("Stamp image is not in app storage")
+      require(file.isFile) { "A stamp image is missing" }
+      fun frac(key: String) = st.getDouble(key).also { require(it.isFinite()) { "Invalid stamp $key" } }
+      PdfEditor.Stamp(file, frac("x"), frac("y"), frac("width"), frac("height"))
+    }
+  }
+
   override fun cancelCompose(jobId: String) {
     cancelled.add(jobId)
   }

@@ -5,6 +5,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.bridge.ReadableMap
 import com.folio.scanner.specs.NativeFolioImagingSpec
 import com.folio.scanner.storage.TempStore
 import org.opencv.android.OpenCVLoader
@@ -149,6 +150,83 @@ class FolioImagingModule(context: ReactApplicationContext) : NativeFolioImagingS
     }
   }
 
+  override fun composeIdCardPage(imageUris: ReadableArray, options: ReadableMap, promise: Promise) = run(promise) {
+    val uris = (0 until imageUris.size()).map { imageUris.getString(it) ?: error("Invalid page reference") }
+    val tops = options.getArray("tops") ?: error("Missing card positions")
+    val geometry = IdCardComposer.Geometry(
+      pageWidth = options.getDouble("pageWidth").toInt(),
+      pageHeight = options.getDouble("pageHeight").toInt(),
+      cardWidth = options.getDouble("cardWidth").toInt(),
+      cardHeight = options.getDouble("cardHeight").toInt(),
+      left = options.getDouble("left").toInt(),
+      tops = (0 until tops.size()).map { tops.getDouble(it).toInt() },
+    )
+    val file = store.newFile(TempStore.Area.WORK, "jpg")
+    try {
+      val out = IdCardComposer.compose(reactApplicationContext, uris, geometry, file, 92)
+      Arguments.createMap().apply {
+        putString("uri", TempStore.uriOf(file))
+        putInt("width", out.width)
+        putInt("height", out.height)
+      }
+    } catch (e: Throwable) {
+      file.delete() // never leave a partial sheet behind
+      throw e
+    }
+  }
+
+  override fun decodeQrFromImage(uri: String, promise: Promise) = run(promise) {
+    requireOpenCv()
+    val bmp = BitmapIO.decode(reactApplicationContext, Uri.parse(uri), QrImageDecoder.DECODE_MAX_EDGE)
+    val rgba = Mat()
+    val gray = Mat()
+    try {
+      Utils.bitmapToMat(bmp, rgba)
+      bmp.recycle()
+      org.opencv.imgproc.Imgproc.cvtColor(rgba, gray, org.opencv.imgproc.Imgproc.COLOR_RGBA2GRAY)
+      rgba.release()
+      QrImageDecoder.decode(gray) // null → JS null ("no QR code found")
+    } finally {
+      if (!bmp.isRecycled) bmp.recycle()
+      rgba.release()
+      gray.release()
+    }
+  }
+
+  override fun renderQrPng(size: Double, modules: String, scale: Double, margin: Double, promise: Promise) = run(promise) {
+    val file = store.newFile(TempStore.Area.SHARE, "png")
+    val dim = QrImageDecoder.writePng(size.toInt(), modules, scale.toInt(), margin.toInt(), file)
+    Arguments.createMap().apply {
+      putString("uri", TempStore.uriOf(file))
+      putInt("width", dim)
+      putInt("height", dim)
+    }
+  }
+
+  override fun extractSignature(uri: String, options: ReadableMap, promise: Promise) = run(promise) {
+    requireOpenCv()
+    val ink = SignatureExtractor.parseInk(options.getString("inkColor") ?: "#111827")
+    val sensitivity = if (options.hasKey("sensitivity")) options.getDouble("sensitivity") else 0.5
+    require(sensitivity.isFinite()) { "Invalid sensitivity" }
+    val persist = options.hasKey("persist") && options.getBoolean("persist")
+    val bmp = BitmapIO.decode(reactApplicationContext, Uri.parse(uri), SignatureExtractor.MAX_EDGE)
+    // Previews go to the share cache (shareable, cleaned up); saved signatures to persistent storage.
+    val file = store.newFile(if (persist) TempStore.Area.SIGNATURES else TempStore.Area.SHARE, "png")
+    try {
+      val r = SignatureExtractor.extract(bmp, ink, sensitivity, file)
+      Arguments.createMap().apply {
+        putString("uri", TempStore.uriOf(file))
+        putInt("width", r.width)
+        putInt("height", r.height)
+      }
+    } catch (e: Throwable) {
+      file.delete() // never leave a partial PNG behind
+      throw e
+    } finally {
+      bmp.recycle()
+    }
+  }
+
   override fun invalidate() {
     executor.shutdownNow()
     super.invalidate()
@@ -160,6 +238,8 @@ class FolioImagingModule(context: ReactApplicationContext) : NativeFolioImagingS
         promise.resolve(block())
       } catch (e: BitmapIO.DecodeException) {
         promise.reject("E_DECODE", e.message, e)
+      } catch (e: SignatureExtractor.NoInkException) {
+        promise.reject("E_NO_INK", e.message, e)
       } catch (e: OutOfMemoryError) {
         promise.reject("E_MEMORY", "Not enough memory to process this image", e)
       } catch (e: IllegalArgumentException) {

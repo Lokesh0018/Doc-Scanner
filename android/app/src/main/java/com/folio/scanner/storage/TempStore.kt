@@ -12,9 +12,11 @@ import java.util.UUID
  *  files/folio/library    saved PDFs in the in-app library (never removed by clear())
  *  files/folio/originals  byte-exact copies of picked photos and camera captures (session sources)
  *  files/folio/pages   processed page images that must survive process death during a session
+ *  files/folio/signatures  saved signature PNGs (user data: never removed by clear(), not "temp")
  *  cache/folio/work    short-lived intermediates (per-page JPEGs while composing a PDF)
  *  cache/folio/pdf     staged PDFs before the user saves them via SAF
  *  cache/folio/render  rendered PDF preview pages
+ *  cache/folio/share   generated images handed to the share sheet / SAF save (e.g. QR code PNGs)
  */
 class TempStore(private val context: Context) {
 
@@ -22,9 +24,11 @@ class TempStore(private val context: Context) {
     LIBRARY(true, "library"),
     ORIGINALS(true, "originals"),
     PAGES(true, "pages"),
+    SIGNATURES(true, "signatures"),
     WORK(false, "work"),
     PDF(false, "pdf"),
     RENDER(false, "render"),
+    SHARE(false, "share"),
   }
 
   fun dir(area: Area): File {
@@ -38,21 +42,26 @@ class TempStore(private val context: Context) {
   fun roots(): List<File> =
     listOf(File(context.filesDir, ROOT), File(context.cacheDir, ROOT))
 
-  /** Working/temporary files only — the document library is reported separately. */
+  /** Working/temporary files only — the document library and saved signatures are user data. */
   fun usageBytes(): Long = roots().sumOf { root ->
-    root.walkBottomUp().filter { it.isFile && !isLibrary(it) }.sumOf { it.length() }
+    root.walkBottomUp().filter { it.isFile && !isUserData(it) }.sumOf { it.length() }
   }
 
   fun libraryBytes(): Long = dir(Area.LIBRARY).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
   private fun isLibrary(f: File) = f.canonicalPath.startsWith(dir(Area.LIBRARY).canonicalPath + File.separator)
 
+  private fun isSignature(f: File) = f.canonicalPath.startsWith(dir(Area.SIGNATURES).canonicalPath + File.separator)
+
+  /** Files clear() never removes and usageBytes() never counts. */
+  private fun isUserData(f: File) = isLibrary(f) || isSignature(f)
+
   /** Deletes every managed file except those referenced by [keepUris]. */
   fun clear(keepUris: Collection<String>) {
     val keep = keepUris.mapNotNull { toFile(it)?.canonicalPath }.toSet()
     roots().forEach { root ->
       root.walkBottomUp().forEach { f ->
-        if (f.isFile && f.canonicalPath !in keep && !isLibrary(f)) f.delete()
+        if (f.isFile && f.canonicalPath !in keep && !isUserData(f)) f.delete()
       }
     }
   }

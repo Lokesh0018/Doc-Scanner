@@ -2,6 +2,8 @@
 <!-- Only these folders can ever be shared, and only per-intent with a read-only grant. -->
 <paths>
     <files-path name="library" path="folio/library/" />
+    <files-path name="signatures" path="folio/signatures/" />
     <cache-path name="staged" path="folio/pdf/" />
     <cache-path name="updates" path="folio/updates/" />
+    <cache-path name="share" path="folio/share/" />
 </paths>
