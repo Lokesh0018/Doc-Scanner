@@ -50,6 +50,32 @@ export type SignatureOptions = {
   persist: boolean;
 };
 
+/**
+ * `extractSignature` result: the PNG plus where its (auto-cropped) box sits in the decoded source
+ * photo, so a user crop can be carried across re-extractions.
+ */
+export type SignatureResult = {
+  uri: string;
+  width: number;
+  height: number;
+  /** Top-left of the PNG in decoded-source pixels. */
+  offsetX: number;
+  offsetY: number;
+  /** Decoded source size (EXIF-corrected, long edge ≤ 2000 px). */
+  sourceWidth: number;
+  sourceHeight: number;
+};
+
+/** Options for `cropPng`: a rectangle in fractions (0–1) of the image, origin top-left. */
+export type CropOptions = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** true → persistent signature storage (files/folio/signatures); false → share cache (preview). */
+  persist: boolean;
+};
+
 export interface Spec extends TurboModule {
   getImageInfo(uri: string): Promise<ImageInfo>;
   detectDocument(uri: string): Promise<DetectionResult>;
@@ -93,7 +119,12 @@ export interface Spec extends TurboModule {
    * to the ink. Writes a transparent PNG (alpha = ink strength). Rejects E_NO_INK when nothing
    * that looks like ink is found.
    */
-  extractSignature(uri: string, options: SignatureOptions): Promise<WarpResult>;
+  extractSignature(uri: string, options: SignatureOptions): Promise<SignatureResult>;
+  /**
+   * Crops a PNG (alpha kept) to `options` (fractions of the image; edges rounded outwards to whole
+   * pixels, at least 1 px) and writes a new PNG. The source file is never changed.
+   */
+  cropPng(uri: string, options: CropOptions): Promise<WarpResult>;
   getOpenCvVersion(): string;
 }
 

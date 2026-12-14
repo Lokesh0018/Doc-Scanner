@@ -1,5 +1,6 @@
 package com.folio.scanner.imaging
 
+import android.graphics.Bitmap
 import android.net.Uri
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -15,6 +16,8 @@ import org.opencv.core.Mat
 import org.opencv.core.Point
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 
 class FolioImagingModule(context: ReactApplicationContext) : NativeFolioImagingSpec(context) {
@@ -218,12 +221,58 @@ class FolioImagingModule(context: ReactApplicationContext) : NativeFolioImagingS
         putString("uri", TempStore.uriOf(file))
         putInt("width", r.width)
         putInt("height", r.height)
+        putInt("offsetX", r.offsetX)
+        putInt("offsetY", r.offsetY)
+        putInt("sourceWidth", r.sourceWidth)
+        putInt("sourceHeight", r.sourceHeight)
       }
     } catch (e: Throwable) {
       file.delete() // never leave a partial PNG behind
       throw e
     } finally {
       bmp.recycle()
+    }
+  }
+
+  /**
+   * Crops a PNG to a rectangle given in fractions of the image (alpha kept). Edges are rounded
+   * outwards to whole pixels, at least 1 px, inside the image (same as cropToPixels in
+   * src/domain/signatures.ts). The source file is never changed.
+   */
+  override fun cropPng(uri: String, options: ReadableMap, promise: Promise) = run(promise) {
+    val fx = options.getDouble("x")
+    val fy = options.getDouble("y")
+    val fw = options.getDouble("width")
+    val fh = options.getDouble("height")
+    require(fx.isFinite() && fy.isFinite() && fw.isFinite() && fh.isFinite()) { "Invalid crop" }
+    require(fw > 0.0 && fh > 0.0) { "Invalid crop" }
+    val persist = options.hasKey("persist") && options.getBoolean("persist")
+    val src = BitmapIO.decode(reactApplicationContext, Uri.parse(uri), CROP_MAX_EDGE)
+    val file = store.newFile(if (persist) TempStore.Area.SIGNATURES else TempStore.Area.SHARE, "png")
+    var out: Bitmap? = null
+    try {
+      val w = src.width
+      val h = src.height
+      val x0 = floor(fx * w).toInt().coerceIn(0, w - 1)
+      val y0 = floor(fy * h).toInt().coerceIn(0, h - 1)
+      val x1 = ceil((fx + fw) * w).toInt().coerceIn(x0 + 1, w)
+      val y1 = ceil((fy + fh) * h).toInt().coerceIn(y0 + 1, h)
+      val cropped = Bitmap.createBitmap(src, x0, y0, x1 - x0, y1 - y0)
+      out = cropped
+      cropped.setHasAlpha(true)
+      SignatureExtractor.writePng(cropped, file)
+      Arguments.createMap().apply {
+        putString("uri", TempStore.uriOf(file))
+        putInt("width", cropped.width)
+        putInt("height", cropped.height)
+      }
+    } catch (e: Throwable) {
+      file.delete() // never leave a partial PNG behind
+      throw e
+    } finally {
+      // createBitmap may hand back `src` itself for a full-size crop: recycle each bitmap once.
+      out?.let { if (it !== src && !it.isRecycled) it.recycle() }
+      if (!src.isRecycled) src.recycle()
     }
   }
 
@@ -254,6 +303,8 @@ class FolioImagingModule(context: ReactApplicationContext) : NativeFolioImagingS
 
   companion object {
     const val NAME = "FolioImaging"
+    /** Saved signatures are ≤ 2000 px; decode them at full size. */
+    private const val CROP_MAX_EDGE = 4096
     @Volatile private var openCvLoaded = false
 
     @Synchronized

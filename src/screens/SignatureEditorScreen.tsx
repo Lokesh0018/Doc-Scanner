@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Header } from '../components/Header';
 import { Screen } from '../components/Screen';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { SignatureCropSheet } from '../components/SignatureCropSheet';
 import { SignatureImage } from '../components/SignatureImage';
 import { Slider } from '../components/Slider';
 import { useSnackbar } from '../components/Snackbar';
@@ -14,27 +15,40 @@ import { TextField } from '../components/TextField';
 import {
   clampSensitivity,
   clampSignatureName,
+  cropFromSource,
+  cropMinSize,
+  cropToSource,
   DEFAULT_SENSITIVITY,
+  FULL_CROP,
   INK_COLORS,
+  isFullCrop,
   nextSignatureName,
   SENSITIVITY_STEP,
   type InkChoice,
+  type Rect,
 } from '../domain/signatures';
 import type { ScreenProps } from '../navigation/types';
 import { describeNativeError, type ImageFile } from '../services/imaging';
 import { deleteStagedFile } from '../services/pdf';
 import { importImage } from '../services/platform';
 import {
+  cropSignaturePng,
   extractSignature,
   isNoInkError,
   saveSignaturePng,
   shareSignaturePng,
+  type SignatureResult,
 } from '../services/signature';
 import { paper, space } from '../theme';
 
 /**
  * Background removal preview: re-runs the native extraction when the sensitivity or ink colour
  * changes (previews live in the share cache), then saves the final PNG to signature storage.
+ *
+ * Optional crop: kept in fractions of the SOURCE photo (`srcCrop`), not of the extraction, because
+ * each extraction auto-crops to the ink and its box moves with the sensitivity. After every
+ * extraction the crop is mapped into that extraction (overlap with its ink box) and applied with
+ * the native `cropPng`; when it no longer overlaps, it is reset with a notice.
  */
 export function SignatureEditorScreen({ navigation, route }: ScreenProps<'SignatureEditor'>) {
   const { sourceUri, deleteSource } = route.params;
@@ -45,7 +59,15 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
   );
   const [ink, setInk] = useState<InkChoice>('black');
   const [sensitivity, setSensitivity] = useState(DEFAULT_SENSITIVITY);
-  const [preview, setPreview] = useState<ImageFile | null>(null);
+  /** Latest uncropped extraction (share cache). */
+  const [full, setFull] = useState<SignatureResult | null>(null);
+  /** What is shown, shared and saved: `full`, or a crop of it (`crop` in fractions of `full`). */
+  const [shown, setShown] = useState<{ png: ImageFile; crop: Rect | null } | null>(null);
+  /** User crop in fractions of the source photo; null = no crop. */
+  const [srcCrop, setSrcCrop] = useState<Rect | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [cropReset, setCropReset] = useState(false);
+  const [cropping, setCropping] = useState(false);
   const [working, setWorking] = useState(true);
   const [noInk, setNoInk] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,13 +75,20 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState<'share' | 'save' | null>(null);
 
-  // Files to clean up when leaving: the current preview, and the source when it is ours.
-  const files = useRef({ preview: null as string | null, source: null as string | null });
+  // Files to clean up when leaving: the current preview (and its crop), and the source when ours.
+  const files = useRef({
+    preview: null as string | null,
+    cropped: null as string | null,
+    source: null as string | null,
+  });
   useEffect(() => {
     const f = files.current;
     return () => {
       if (f.preview) {
         deleteStagedFile(f.preview);
+      }
+      if (f.cropped) {
+        deleteStagedFile(f.cropped);
       }
       if (f.source) {
         deleteStagedFile(f.source);
@@ -118,7 +147,7 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
         if (old) {
           deleteStagedFile(old);
         }
-        setPreview(png);
+        setFull(png);
         setNoInk(false);
         setError(null);
       })
@@ -137,20 +166,76 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
     };
   }, [source, ink, sensitivity]);
 
+  // Apply the user's crop to the latest extraction (see the note at the top).
+  useEffect(() => {
+    if (!full) {
+      return;
+    }
+    const crop = srcCrop
+      ? cropFromSource(srcCrop, full, cropMinSize(full.width, full.height))
+      : null;
+    if (srcCrop && !crop) {
+      // The new ink box no longer overlaps the crop: drop it (this effect re-runs uncropped).
+      setSrcCrop(null);
+      setCropReset(true);
+      return;
+    }
+    const dropCropped = () => {
+      const old = files.current.cropped;
+      files.current.cropped = null;
+      if (old) {
+        deleteStagedFile(old);
+      }
+    };
+    if (!crop || isFullCrop(crop)) {
+      setShown({ png: full, crop: null });
+      setCropping(false);
+      dropCropped();
+      return;
+    }
+    let alive = true;
+    setCropping(true);
+    cropSignaturePng(full.uri, crop, false)
+      .then(png => {
+        if (!alive) {
+          deleteStagedFile(png.uri);
+          return;
+        }
+        dropCropped();
+        files.current.cropped = png.uri;
+        setShown({ png, crop });
+        setError(null);
+      })
+      .catch(e => {
+        if (alive) {
+          setError(describeNativeError(e, 'The signature couldn’t be cropped.'));
+        }
+      })
+      .finally(() => alive && setCropping(false));
+    return () => {
+      alive = false;
+    };
+  }, [full, srcCrop]);
+
   const finalName = clampSignatureName(name ?? '') || nextSignatureName(signatures);
-  const usable = !!preview && !noInk && !error;
+  const usable = !!shown && !noInk && !error;
+  const busy = working || cropping;
 
   const save = async () => {
-    if (!source || !usable) {
+    if (!source || !usable || !shown) {
       return;
     }
     setSaving(true);
     try {
-      const png = await extractSignature(source, {
-        inkColor: INK_COLORS[ink].value,
-        sensitivity,
-        persist: true,
-      });
+      // A crop is cut from the current preview extraction (same settings) straight into storage.
+      const png =
+        shown.crop && full
+          ? await cropSignaturePng(full.uri, shown.crop, true)
+          : await extractSignature(source, {
+              inkColor: INK_COLORS[ink].value,
+              sensitivity,
+              persist: true,
+            });
       await add(png, finalName);
       navigation.goBack();
       snackbar.show({ message: `Saved “${finalName}”` });
@@ -162,6 +247,7 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
   };
 
   const exportPng = async (how: 'share' | 'save') => {
+    const preview = shown?.png;
     if (!preview) {
       return;
     }
@@ -194,7 +280,7 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
               icon="share"
               variant="secondary"
               size="md"
-              disabled={!usable || working}
+              disabled={!usable || busy}
               loading={exporting === 'share'}
               onPress={() => exportPng('share')}
               style={styles.flex}
@@ -205,7 +291,7 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
               variant="secondary"
               size="md"
               accessibilityHint="Saves the PNG to a folder you choose"
-              disabled={!usable || working}
+              disabled={!usable || busy}
               loading={exporting === 'save'}
               onPress={() => exportPng('save')}
               style={styles.flex}
@@ -215,7 +301,7 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
             label="Save signature"
             icon="check"
             size="lg"
-            disabled={!usable || working}
+            disabled={!usable || busy}
             loading={saving}
             onPress={save}
           />
@@ -224,21 +310,44 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
     >
       <View style={styles.body}>
         <View style={styles.previewBox}>
-          {preview ? (
+          {shown ? (
             <SignatureImage
-              uri={preview.uri}
-              label="Signature with background removed"
+              uri={shown.png.uri}
+              label={
+                shown.crop
+                  ? 'Cropped signature with background removed'
+                  : 'Signature with background removed'
+              }
               style={StyleSheet.absoluteFill}
               inset={16}
             />
           ) : null}
-          {working ? (
+          {busy ? (
             <View style={styles.busy} accessibilityLabel="Removing background" accessible>
               <ActivityIndicator color={paper.accent} />
             </View>
           ) : null}
         </View>
 
+        <Button
+          label={shown?.crop ? 'Edit crop' : 'Crop'}
+          icon="crop"
+          variant="secondary"
+          size="md"
+          accessibilityHint="Trim the signature to a rectangle"
+          disabled={!usable || busy || !full}
+          onPress={() => {
+            setCropReset(false);
+            setCropOpen(true);
+          }}
+        />
+
+        {cropReset ? (
+          <Banner
+            tone="info"
+            message="Your crop was reset: the signature area changed with the new sensitivity. Crop again if needed."
+          />
+        ) : null}
         {noInk ? (
           <Banner
             tone="warning"
@@ -276,6 +385,18 @@ export function SignatureEditorScreen({ navigation, route }: ScreenProps<'Signat
           Saved as a transparent PNG on this phone only.
         </Text>
       </View>
+
+      <SignatureCropSheet
+        visible={cropOpen}
+        uri={full?.uri ?? null}
+        image={full ? { width: full.width, height: full.height } : null}
+        initial={shown?.crop ?? FULL_CROP}
+        onCancel={() => setCropOpen(false)}
+        onDone={crop => {
+          setCropOpen(false);
+          setSrcCrop(full && !isFullCrop(crop) ? cropToSource(crop, full) : null);
+        }}
+      />
     </Screen>
   );
 }

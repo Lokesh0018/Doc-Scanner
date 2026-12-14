@@ -1,4 +1,18 @@
 import {
+  clampCrop,
+  cropFromSource,
+  cropInsets,
+  cropMinSize,
+  cropToPixels,
+  cropToSource,
+  dragCrop,
+  FULL_CROP,
+  isFullCrop,
+  replaceSignatureImage,
+  stepCropEdge,
+  type ExtractionFrame,
+} from '../src/domain/signatures';
+import {
   addSignature,
   clampRect,
   clampSensitivity,
@@ -243,5 +257,174 @@ describe('signSources', () => {
   it('returns nothing for an empty document and counts per page', () => {
     expect(signSources('file:///doc.pdf', 0, [p(0, 'a')])).toEqual([]);
     expect(countByPage([p(0, 'a'), p(2, 'b'), p(2, 'c')])).toEqual({ 0: 1, 2: 2 });
+  });
+});
+
+describe('signature crop', () => {
+  const min = cropMinSize(400, 100); // 16 px → 0.04 × 0.16
+  const near = (a: number, b: number) => expect(a).toBeCloseTo(b, 9);
+
+  it('min size is MIN_CROP_PX of the image, never more than the image', () => {
+    expect(min).toEqual({ width: 0.04, height: 0.16 });
+    expect(cropMinSize(8, 8)).toEqual({ width: 1, height: 1 });
+    expect(cropMinSize(0, NaN)).toEqual({ width: 1, height: 1 });
+  });
+
+  it('clampCrop keeps the box inside and at least min size', () => {
+    expect(clampCrop({ x: 0.9, y: -0.2, width: 0.5, height: 0.5 }, min)).toEqual({
+      x: 0.5,
+      y: 0,
+      width: 0.5,
+      height: 0.5,
+    });
+    const tiny = clampCrop({ x: 0.5, y: 0.5, width: 0.001, height: 0.001 }, min);
+    near(tiny.width, 0.04);
+    near(tiny.height, 0.16);
+    near(tiny.x + tiny.width / 2, 0.5005); // grown around its centre
+    expect(clampCrop({ x: NaN, y: 0, width: 2, height: 1 }, min)).toEqual(FULL_CROP);
+  });
+
+  it('isFullCrop', () => {
+    expect(isFullCrop(FULL_CROP)).toBe(true);
+    expect(isFullCrop({ x: 0.0005, y: 0, width: 0.9995, height: 1 })).toBe(true);
+    expect(isFullCrop({ x: 0.1, y: 0, width: 0.9, height: 1 })).toBe(false);
+  });
+
+  it('corner drag moves only its two edges; the opposite corner stays', () => {
+    const r = dragCrop(FULL_CROP, 'tl', 0.2, 0.3, min);
+    expect(r).toEqual({ x: 0.2, y: 0.3, width: 0.8, height: 0.7 });
+    const br = dragCrop(r, 'br', -0.1, -0.1, min);
+    near(br.x, 0.2);
+    near(br.y, 0.3);
+    near(br.width, 0.7);
+    near(br.height, 0.6);
+  });
+
+  it('edge drag ignores the other axis', () => {
+    expect(dragCrop(FULL_CROP, 'left', 0.25, 0.4, min)).toEqual({
+      x: 0.25,
+      y: 0,
+      width: 0.75,
+      height: 1,
+    });
+    const b = dragCrop(FULL_CROP, 'bottom', 0.3, -0.5, min);
+    expect(b).toEqual({ x: 0, y: 0, width: 1, height: 0.5 });
+  });
+
+  it('drags stop at the image border and at the min size', () => {
+    expect(dragCrop(FULL_CROP, 'tr', 0.5, -0.5, min)).toEqual(FULL_CROP);
+    const squeezed = dragCrop({ x: 0.2, y: 0.2, width: 0.5, height: 0.5 }, 'left', 5, 0, min);
+    near(squeezed.x, 0.66);
+    near(squeezed.width, 0.04);
+    near(squeezed.x + squeezed.width, 0.7); // the right edge did not move
+    const flat = dragCrop({ x: 0, y: 0.2, width: 1, height: 0.5 }, 'top', 0, 1, min);
+    near(flat.height, 0.16);
+    near(flat.y + flat.height, 0.7);
+  });
+
+  it('move keeps the size and stays inside', () => {
+    const r = { x: 0.2, y: 0.2, width: 0.5, height: 0.5 };
+    const m = dragCrop(r, 'move', 0.1, -0.1, min);
+    near(m.x, 0.3);
+    near(m.y, 0.1);
+    expect(m.width).toBe(0.5);
+    expect(m.height).toBe(0.5);
+    expect(dragCrop(r, 'move', 1, 1, min)).toEqual({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 });
+    expect(dragCrop(r, 'move', NaN, 0, min)).toEqual(r);
+  });
+
+  it('inset steppers move one edge in or out', () => {
+    const r = stepCropEdge(FULL_CROP, 'right', true, min, 0.1);
+    near(r.width, 0.9);
+    expect(r.x).toBe(0);
+    const back = stepCropEdge(r, 'right', false, min, 0.1);
+    near(back.width, 1);
+    expect(stepCropEdge(FULL_CROP, 'top', false, min, 0.1)).toEqual(FULL_CROP);
+    const t = stepCropEdge(FULL_CROP, 'top', true, min, 0.1);
+    near(t.y, 0.1);
+    near(t.height, 0.9);
+    expect(cropInsets({ x: 0.1, y: 0.05, width: 0.7, height: 0.9 })).toEqual({
+      left: 10,
+      top: 5,
+      right: 20,
+      bottom: 5,
+    });
+  });
+
+  it('cropToPixels rounds outwards, ≥ 1 px, inside the image', () => {
+    expect(cropToPixels(FULL_CROP, 400, 100)).toEqual({ x: 0, y: 0, width: 400, height: 100 });
+    expect(cropToPixels({ x: 0.1005, y: 0.25, width: 0.5, height: 0.5 }, 400, 100)).toEqual({
+      x: 40,
+      y: 25,
+      width: 201,
+      height: 50,
+    });
+    expect(cropToPixels({ x: 1, y: 1, width: 0, height: 0 }, 400, 100)).toEqual({
+      x: 399,
+      y: 99,
+      width: 1,
+      height: 1,
+    });
+  });
+
+  describe('carrying a crop across re-extractions', () => {
+    // Source 1000×500; first extraction is the ink box at (100, 50) 400×200.
+    const a: ExtractionFrame = {
+      width: 400,
+      height: 200,
+      offsetX: 100,
+      offsetY: 50,
+      sourceWidth: 1000,
+      sourceHeight: 500,
+    };
+    const crop = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 }; // (200,100)–(400,200) in source
+
+    it('maps to source fractions and back unchanged', () => {
+      const src = cropToSource(crop, a);
+      near(src.x, 0.2);
+      near(src.y, 0.2);
+      near(src.width, 0.2);
+      near(src.height, 0.2);
+      const back = cropFromSource(src, a, cropMinSize(a.width, a.height))!;
+      near(back.x, crop.x);
+      near(back.y, crop.y);
+      near(back.width, crop.width);
+      near(back.height, crop.height);
+    });
+
+    it('keeps the same photo area when the auto-crop box grows', () => {
+      // Higher sensitivity: ink box now (0, 0) 800×400.
+      const b: ExtractionFrame = { ...a, width: 800, height: 400, offsetX: 0, offsetY: 0 };
+      const r = cropFromSource(cropToSource(crop, a), b, cropMinSize(b.width, b.height))!;
+      near(r.x, 0.25); // 200 / 800
+      near(r.y, 0.25); // 100 / 400
+      near(r.width, 0.25);
+      near(r.height, 0.25);
+    });
+
+    it('clips to the new box when it shrinks, and resets when there is no overlap', () => {
+      const c: ExtractionFrame = { ...a, width: 150, height: 100, offsetX: 300, offsetY: 150 };
+      const r = cropFromSource(cropToSource(crop, a), c, cropMinSize(c.width, c.height))!;
+      expect(r.x).toBe(0);
+      expect(r.y).toBe(0);
+      near(r.width, 100 / 150);
+      near(r.height, 50 / 100);
+      const far: ExtractionFrame = { ...a, offsetX: 600, offsetY: 300, width: 100, height: 100 };
+      expect(cropFromSource(cropToSource(crop, a), far, cropMinSize(100, 100))).toBeNull();
+      expect(cropFromSource(crop, { ...a, sourceWidth: 0 }, min)).toBeNull();
+    });
+  });
+
+  it('replaceSignatureImage swaps the PNG only', () => {
+    const list = [
+      { id: 'a', name: 'A', uri: 'file:///a.png', width: 10, height: 5, createdAt: 1 },
+      { id: 'b', name: 'B', uri: 'file:///b.png', width: 10, height: 5, createdAt: 2 },
+    ];
+    const next = replaceSignatureImage(list, 'b', { uri: 'file:///c.png', width: 4, height: 3 });
+    expect(next[0]).toBe(list[0]);
+    expect(next[1]).toEqual({ ...list[1], uri: 'file:///c.png', width: 4, height: 3 });
+    expect(replaceSignatureImage(list, 'b', { uri: 'content://x', width: 4, height: 3 })).toBe(
+      list,
+    );
   });
 });

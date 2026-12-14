@@ -153,23 +153,41 @@ export function HomeScreen({ navigation }: TabProps<'Home'>) {
         ) : null}
 
         <View style={styles.section}>
-          <Text variant="overline" color={paper.textSecondary} accessibilityRole="header">
-            Tools
-          </Text>
+          <View style={styles.sectionHead}>
+            <Text variant="overline" color={paper.textSecondary} accessibilityRole="header">
+              Tools
+            </Text>
+            <Pressable
+              onPress={() => navigation.navigate('Tools')}
+              accessibilityRole="link"
+              accessibilityLabel="All tools"
+              hitSlop={12}
+              testID="home-all-tools"
+            >
+              <Text variant="label" color={paper.accentText}>
+                All tools
+              </Text>
+            </Pressable>
+          </View>
           <View style={styles.tools}>
             {(
               [
-                ['qr', 'Scan QR', () => navigation.navigate('QrScanner')],
-                ['qr', 'Create QR', () => navigation.navigate('QrGenerator')],
-                ['signature', 'Signatures', () => navigation.navigate('Signatures')],
-                ['merge', 'Merge PDFs', () => navigation.navigate('PdfMerge')],
-              ] as [IconName, string, () => void][]
-            ).map(([icon, label, onPress]) => (
+                [
+                  'user',
+                  'ID card',
+                  'Scan ID card (front & back)',
+                  () => navigation.navigate('Camera', { mode: 'idcard' }),
+                ],
+                ['qr', 'Scan QR', 'Scan QR', () => navigation.navigate('QrScanner')],
+                ['merge', 'Merge PDFs', 'Merge PDFs', () => navigation.navigate('PdfMerge')],
+                ['signature', 'Signatures', 'Signatures', () => navigation.navigate('Signatures')],
+              ] as [IconName, string, string, () => void][]
+            ).map(([icon, label, a11y, onPress]) => (
               <Pressable
                 key={label}
                 onPress={onPress}
                 accessibilityRole="button"
-                accessibilityLabel={label}
+                accessibilityLabel={a11y}
                 android_ripple={{ color: paper.ripple }}
                 style={styles.tool}
               >

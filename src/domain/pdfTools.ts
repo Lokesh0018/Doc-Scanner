@@ -343,3 +343,47 @@ export const clampOffset = (t: number, content: number, viewport: number, scale:
  */
 export const zoomAround = (focus: number, t0: number, s0: number, s1: number) =>
   focus - (s1 / s0) * (focus - t0);
+
+// ---------- document picker (Tools tab) ----------
+
+/** Tools that start from one chosen PDF (Tools tab → document picker). */
+export type SingleDocTool = 'extract' | 'edit' | 'compress' | 'sign' | 'view';
+
+export const SINGLE_DOC_TOOL_TITLE: Record<SingleDocTool, string> = {
+  extract: 'Extract / split pages',
+  edit: 'Edit pages',
+  compress: 'Compress',
+  sign: 'Sign a PDF',
+  view: 'View',
+};
+
+/**
+ * PDFs offered by the document picker: on this phone or downloadable from the cloud, filtered by
+ * title (case-insensitive), favourites first, then most recently changed.
+ */
+export function pickerDocs(docs: LibraryDoc[], query: string): LibraryDoc[] {
+  const needle = query.trim().toLocaleLowerCase();
+  return mergeCandidates(docs)
+    .filter(d => !needle || d.title.toLocaleLowerCase().includes(needle))
+    .sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || b.updatedAt - a.updatedAt);
+}
+
+/** Where a picked document goes for each tool (route name + params). */
+export function singleDocToolRoute(
+  tool: SingleDocTool,
+  id: string,
+):
+  | { name: 'PdfPages'; params: { id: string; mode: 'extract' | 'edit' } }
+  | { name: 'PdfCompress' | 'PdfSign' | 'PdfViewer'; params: { id: string } } {
+  switch (tool) {
+    case 'extract':
+    case 'edit':
+      return { name: 'PdfPages', params: { id, mode: tool } };
+    case 'compress':
+      return { name: 'PdfCompress', params: { id } };
+    case 'sign':
+      return { name: 'PdfSign', params: { id } };
+    case 'view':
+      return { name: 'PdfViewer', params: { id } };
+  }
+}

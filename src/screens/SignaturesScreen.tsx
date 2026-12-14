@@ -11,24 +11,49 @@ import { Header } from '../components/Header';
 import { Icon } from '../components/Icon';
 import { IconButton } from '../components/IconButton';
 import { Screen } from '../components/Screen';
+import { SignatureCropSheet } from '../components/SignatureCropSheet';
 import { SignatureImage } from '../components/SignatureImage';
 import { useSnackbar } from '../components/Snackbar';
 import { Text } from '../components/Text';
 import { TextField } from '../components/TextField';
-import { clampSignatureName, type Signature } from '../domain/signatures';
+import {
+  clampSignatureName,
+  FULL_CROP,
+  isFullCrop,
+  type Rect,
+  type Signature,
+} from '../domain/signatures';
 import type { ScreenProps } from '../navigation/types';
 import { describeNativeError } from '../services/imaging';
-import { saveSignaturePng, shareSignaturePng } from '../services/signature';
+import { cropSignaturePng, saveSignaturePng, shareSignaturePng } from '../services/signature';
 import { layout, paper, radius, space } from '../theme';
 
-/** My signatures: saved transparent PNGs — add, rename, export, delete. */
+/** My signatures: saved transparent PNGs — add, rename, crop, export, delete. */
 export function SignaturesScreen({ navigation }: ScreenProps<'Signatures'>) {
-  const { ready, signatures, rename, remove } = useSignatures();
+  const { ready, signatures, rename, replaceImage, remove } = useSignatures();
   const snackbar = useSnackbar();
   const [adding, setAdding] = useState(false);
   const [active, setActive] = useState<Signature | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<Signature | null>(null);
+  const [cropping, setCropping] = useState<Signature | null>(null);
+
+  // Writes the cropped PNG first; the signature only switches to it (and the old file is deleted)
+  // once the new file exists.
+  const applyCrop = async (s: Signature, crop: Rect) => {
+    if (isFullCrop(crop)) {
+      setCropping(null);
+      return;
+    }
+    try {
+      const png = await cropSignaturePng(s.uri, crop, true);
+      await replaceImage(s.id, png);
+      setCropping(null);
+      snackbar.show({ message: `Cropped “${s.name}”` });
+    } catch (e) {
+      snackbar.show({ message: describeNativeError(e, 'The signature couldn’t be cropped.') });
+    }
+  };
 
   const exportPng = async (s: Signature, how: 'share' | 'save') => {
     try {
@@ -86,7 +111,7 @@ export function SignaturesScreen({ navigation }: ScreenProps<'Signatures'>) {
           contentContainerStyle={styles.list}
           ListHeaderComponent={
             <Text variant="callout" color={paper.textSecondary}>
-              Stored on this phone only. Tap a signature to rename, export or delete it.
+              Stored on this phone only. Tap a signature to rename, crop, export or delete it.
             </Text>
           }
           renderItem={({ item }) => (
@@ -131,6 +156,17 @@ export function SignaturesScreen({ navigation }: ScreenProps<'Signatures'>) {
             setActive(null);
             if (s) {
               setRenaming({ id: s.id, name: s.name });
+            }
+          }}
+        />
+        <SheetAction
+          icon="crop"
+          label="Crop"
+          onPress={() => {
+            const s = active;
+            setActive(null);
+            if (s) {
+              setCropping(s);
             }
           }}
         />
@@ -189,6 +225,15 @@ export function SignaturesScreen({ navigation }: ScreenProps<'Signatures'>) {
           />
         </View>
       </BottomSheet>
+
+      <SignatureCropSheet
+        visible={!!cropping}
+        uri={cropping?.uri ?? null}
+        image={cropping ? { width: cropping.width, height: cropping.height } : null}
+        initial={FULL_CROP}
+        onCancel={() => setCropping(null)}
+        onDone={crop => (cropping ? applyCrop(cropping, crop) : undefined)}
+      />
 
       <Dialog
         visible={!!deleting}

@@ -1,5 +1,5 @@
-import NativeImaging from '../native/specs/NativeFolioImaging';
-import { signatureFileName } from '../domain/signatures';
+import NativeImaging, { type SignatureResult } from '../native/specs/NativeFolioImaging';
+import { signatureFileName, type Rect } from '../domain/signatures';
 import type { ImageFile } from './imaging';
 import { saveFile, shareFile, type SaveOutcome } from './platform';
 
@@ -12,8 +12,20 @@ export type ExtractOptions = {
 };
 
 /** Background removal → transparent PNG (see NativeFolioImaging.extractSignature). */
-export const extractSignature = (uri: string, o: ExtractOptions): Promise<ImageFile> =>
+export const extractSignature = (uri: string, o: ExtractOptions): Promise<SignatureResult> =>
   NativeImaging.extractSignature(uri, o);
+
+export type { SignatureResult };
+
+/** Crops a signature PNG (alpha kept) to `crop` (fractions of the image) → a new PNG. */
+export const cropSignaturePng = (uri: string, crop: Rect, persist: boolean): Promise<ImageFile> =>
+  NativeImaging.cropPng(uri, {
+    x: crop.x,
+    y: crop.y,
+    width: crop.width,
+    height: crop.height,
+    persist,
+  });
 
 /** True when the native module reported that no ink was found. */
 export const isNoInkError = (e: unknown) => (e as { code?: string } | null)?.code === 'E_NO_INK';

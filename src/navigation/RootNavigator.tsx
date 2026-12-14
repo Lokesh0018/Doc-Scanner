@@ -25,12 +25,14 @@ import { SignatureEditorScreen } from '../screens/SignatureEditorScreen';
 import { SignaturesScreen } from '../screens/SignaturesScreen';
 import { PdfMergeScreen } from '../screens/PdfMergeScreen';
 import { PdfPagesScreen } from '../screens/PdfPagesScreen';
+import { PdfPickerScreen } from '../screens/PdfPickerScreen';
 import { PdfPreviewScreen } from '../screens/PdfPreviewScreen';
 import { PdfViewerScreen } from '../screens/PdfViewerScreen';
 import { QrGeneratorScreen } from '../screens/QrGeneratorScreen';
 import { QrHistoryScreen } from '../screens/QrHistoryScreen';
 import { QrScannerScreen } from '../screens/QrScannerScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { ToolsScreen } from '../screens/ToolsScreen';
 import { fonts, immersive, paper } from '../theme';
 import type { RootStackParamList, TabParamList } from './types';
 
@@ -53,6 +55,7 @@ const theme: Theme = {
 const TAB_ICON: Record<keyof TabParamList, IconName> = {
   Home: 'scan',
   Documents: 'pages',
+  Tools: 'tools',
   Settings: 'settings',
 };
 
@@ -84,6 +87,7 @@ function Tabs() {
     >
       <Tab.Screen name="Home" component={HomeScreen} />
       <Tab.Screen name="Documents" component={DocumentsScreen} />
+      <Tab.Screen name="Tools" component={ToolsScreen} />
       <Tab.Screen name="Settings" component={SettingsScreen} />
     </Tab.Navigator>
   );
@@ -157,6 +161,7 @@ export function RootNavigator() {
         <Stack.Screen name="PdfMerge" component={PdfMergeScreen} />
         <Stack.Screen name="PdfPages" component={PdfPagesScreen} />
         <Stack.Screen name="PdfCompress" component={PdfCompressScreen} />
+        <Stack.Screen name="PdfPicker" component={PdfPickerScreen} />
         <Stack.Screen name="PdfSign" component={PdfSignScreen} />
         <Stack.Screen name="Signatures" component={SignaturesScreen} />
         <Stack.Screen

@@ -37,7 +37,15 @@ object SignatureExtractor {
     data class Solid(val r: Int, val g: Int, val b: Int) : Ink()
   }
 
-  data class Result(val width: Int, val height: Int)
+  /** PNG size, and its top-left / the decoded source size (for carrying a user crop across runs). */
+  data class Result(
+    val width: Int,
+    val height: Int,
+    val offsetX: Int,
+    val offsetY: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+  )
 
   private val HEX = Regex("^#([0-9a-fA-F]{6})$")
 
@@ -179,7 +187,7 @@ object SignatureExtractor {
       } finally {
         out.recycle()
       }
-      return Result(cw, ch)
+      return Result(cw, ch, x0, y0, w, h)
     } finally {
       rgba.release(); gray.release(); small.release(); bg.release(); norm.release(); dark.release()
       mask.release(); labels.release(); stats.release(); centroids.release(); alpha.release(); grown.release()
@@ -187,7 +195,7 @@ object SignatureExtractor {
     }
   }
 
-  private fun writePng(bitmap: Bitmap, file: File) {
+  fun writePng(bitmap: Bitmap, file: File) {
     FileOutputStream(file).use { out ->
       if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
         throw IOException("PNG encoding failed")

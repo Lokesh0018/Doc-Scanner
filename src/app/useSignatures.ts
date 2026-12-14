@@ -5,6 +5,7 @@ import {
   parseSignatures,
   removeSignature,
   renameSignature,
+  replaceSignatureImage,
   serializeSignatures,
   SIGNATURES_KEY,
   type Signature,
@@ -85,6 +86,27 @@ export function useSignatures() {
     commit(renameSignature(items ?? [], id, name));
   }, []);
 
+  /**
+   * Points a signature at a new PNG already written to signature storage (e.g. after a crop), then
+   * deletes the old PNG. When the signature is gone meanwhile, the new PNG is deleted instead.
+   */
+  const replaceImage = useCallback(
+    async (id: string, png: { uri: string; width: number; height: number }) => {
+      await load();
+      const current = items ?? [];
+      const old = current.find(x => x.id === id);
+      if (!old) {
+        deleteStagedFile(png.uri);
+        return;
+      }
+      commit(replaceSignatureImage(current, id, png));
+      if (old.uri !== png.uri) {
+        deleteStagedFile(old.uri);
+      }
+    },
+    [],
+  );
+
   /** Removes it from the list and deletes its PNG (already-signed PDFs keep their copy). */
   const remove = useCallback((id: string) => {
     const s = (items ?? []).find(x => x.id === id);
@@ -94,5 +116,5 @@ export function useSignatures() {
     }
   }, []);
 
-  return { ready: items != null, signatures: items ?? [], add, rename, remove };
+  return { ready: items != null, signatures: items ?? [], add, rename, replaceImage, remove };
 }

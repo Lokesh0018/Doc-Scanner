@@ -1,6 +1,7 @@
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps, NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { SingleDocTool } from '../domain/pdfTools';
 
 export type CameraMode = 'document' | 'idcard';
 
@@ -8,6 +9,8 @@ export type TabParamList = {
   Home: undefined;
   /** `{ scope: 'favorites' }` opens the list filtered to starred documents (Home → See all). */
   Documents: { scope?: 'favorites' } | undefined;
+  /** Every tool in one place: scanning (incl. ID card), PDF tools, QR, signatures. */
+  Tools: undefined;
   Settings: undefined;
 };
 
@@ -38,6 +41,8 @@ export type RootStackParamList = {
   /** Page tools for one PDF: extract/split, or edit (rotate, reorder, delete). */
   PdfPages: { id: string; mode: 'extract' | 'edit' };
   PdfCompress: { id: string };
+  /** Choose a library PDF for a single-document tool, then continue to that tool. */
+  PdfPicker: { tool: SingleDocTool };
   /** Place saved signatures on the pages of a PDF; `page` (0-based) opens that page first. */
   PdfSign: { id: string; page?: number };
   /** Saved signatures (stored on this phone only). */
