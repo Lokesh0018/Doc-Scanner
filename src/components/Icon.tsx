@@ -38,7 +38,11 @@ export type IconName =
   | 'copy'
   | 'edit'
   | 'lock'
-  | 'search';
+  | 'search'
+  | 'mail'
+  | 'user'
+  | 'laptop'
+  | 'link';
 
 type Props = { name: IconName; size?: number; color: string; strokeWidth?: number };
 
@@ -282,6 +286,34 @@ function renderGlyph(name: IconName, s: S, color: string) {
         <>
           <Rect x="5" y="10.5" width="14" height="10" rx="2" {...s} />
           <Path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" {...s} />
+        </>
+      );
+    case 'mail':
+      return (
+        <>
+          <Rect x="3.5" y="5.5" width="17" height="13" rx="2" {...s} />
+          <Path d="M4 7l8 6 8-6" {...s} />
+        </>
+      );
+    case 'user':
+      return (
+        <>
+          <Circle cx="12" cy="8.5" r="3.5" {...s} />
+          <Path d="M5 19.5a7 7 0 0 1 14 0" {...s} />
+        </>
+      );
+    case 'laptop':
+      return (
+        <>
+          <Rect x="5" y="5.5" width="14" height="9.5" rx="1.5" {...s} />
+          <Path d="M3 18.5h18" {...s} />
+        </>
+      );
+    case 'link':
+      return (
+        <>
+          <Path d="M10 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1" {...s} />
+          <Path d="M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1" {...s} />
         </>
       );
   }

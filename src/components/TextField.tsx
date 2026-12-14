@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 import { fonts, paper, radius, space } from '../theme';
+import { Icon, type IconName } from './Icon';
 import { Text } from './Text';
 
 type Props = Omit<TextInputProps, 'style'> & {
@@ -9,17 +10,26 @@ type Props = Omit<TextInputProps, 'style'> & {
   suffix?: string;
   /** Trailing control inside the field, e.g. a show/hide password toggle. */
   accessory?: React.ReactNode;
+  /** Decorative leading icon. */
+  icon?: IconName;
+  /** Extra content under the field (e.g. a password checklist). */
+  below?: React.ReactNode;
 };
 
-export function TextField({ label, error, suffix, accessory, ...input }: Props) {
+export function TextField({ label, error, suffix, accessory, icon, below, ...input }: Props) {
   const [focused, setFocused] = useState(false);
   const borderColor = error ? paper.danger : focused ? paper.accent : paper.borderStrong;
   return (
     <View style={styles.root}>
-      <Text variant="label" color={paper.textSecondary}>
+      <Text variant="label" color={paper.textPrimary}>
         {label}
       </Text>
       <View style={[styles.box, { borderColor }, focused || error ? styles.boxActive : null]}>
+        {icon ? (
+          <View style={styles.lead} importantForAccessibility="no">
+            <Icon name={icon} size={20} color={focused ? paper.accentText : paper.textTertiary} />
+          </View>
+        ) : null}
         <TextInput
           {...input}
           accessibilityLabel={label}
@@ -50,6 +60,7 @@ export function TextField({ label, error, suffix, accessory, ...input }: Props) 
           {error}
         </Text>
       ) : null}
+      {below}
     </View>
   );
 }
@@ -61,11 +72,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: paper.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     paddingHorizontal: space.md,
     borderWidth: 1,
   },
   boxActive: { borderWidth: 2, paddingHorizontal: space.md - 1 },
+  lead: { marginRight: space.sm },
   input: {
     flex: 1,
     fontFamily: fonts.regular,

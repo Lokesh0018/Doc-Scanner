@@ -2,6 +2,8 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
+import { View } from 'react-native';
+import { useCloud } from '../app/CloudProvider';
 import { Icon, type IconName } from '../components/Icon';
 import { CameraScreen } from '../screens/CameraScreen';
 import { ChangePasswordScreen } from '../screens/ChangePasswordScreen';
@@ -76,8 +78,29 @@ function Tabs() {
   );
 }
 
-/** Tabs for browsing; full-screen stacks for the scanner flow (DESIGN_SPEC v2 §7.1). */
+/**
+ * Tabs for browsing; full-screen stacks for the scanner flow (DESIGN_SPEC v2 §7.1).
+ * Sign-in is required: until the phone has an account session (kept on the phone, so it works offline),
+ * only the sign-in screen exists. Signing out, or the server ending the session, returns here.
+ */
 export function RootNavigator() {
+  const cloud = useCloud();
+  if (!cloud.ready) {
+    // Saved session still loading: show nothing rather than flashing the app or the sign-in screen.
+    return <View style={{ flex: 1, backgroundColor: paper.canvas }} />;
+  }
+  const signedIn = !!cloud.connection && cloud.status !== 'revoked';
+  if (!signedIn) {
+    return (
+      <NavigationContainer theme={theme}>
+        <Stack.Navigator
+          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: paper.canvas } }}
+        >
+          <Stack.Screen name="Connect" component={ConnectScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    );
+  }
   return (
     <NavigationContainer theme={theme}>
       <Stack.Navigator
